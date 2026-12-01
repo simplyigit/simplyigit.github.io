@@ -638,3 +638,128 @@ def test_keyboard_focus_moves_through_controls_without_traps(new_page, base_url,
     assert len(seen) >= 3, f"{name}: only {len(seen)} focusable controls"
     assert len(set(seen)) == len(seen), f"{name}: focus revisited a control before finishing the page"
     assert_clean(page, errors)
+
+
+# ---------------------------------------------------------------------------------------------
+# 7. Live Spotify "Now Playing"
+# ---------------------------------------------------------------------------------------------
+
+NOW_PLAYING_LIVE = {
+    "success": True,
+    "playing": True,
+    "track": {
+        "title": "White Teeth (feat. Someone)",
+        "artist": "Ruel",
+        "album": "4TH WALL",
+        "cover_url": "https://i.scdn.co/image/ab67616d00001e02e2e2e2e2e2e2e2e2e2e2e2e2",
+        "spotify_url": "https://open.spotify.com/track/0123456789abcdef012345",
+    },
+}
+
+
+@pytest.mark.parametrize("viewport", ["1440x900", "390x844-touch"])
+def test_now_playing_home_memoji_and_palette(new_page, base_url, viewport):
+    page, errors = new_page(viewport, api_overrides={"now-playing": json.dumps(NOW_PLAYING_LIVE)})
+    open_page(page, base_url, "/", settle_ms=800)
+
+    page.wait_for_selector("#memoji-bubble.is-live", timeout=5000)
+    dot = page.locator("#memoji-live-dot")
+    assert dot.is_visible()
+    assert dot.get_attribute("aria-hidden") == "true"
+    bubble_text = page.text_content(BUBBLE_TEXT)
+    assert "Listening now" in bubble_text
+    assert "White Teeth" in bubble_text
+    assert "Ruel" in bubble_text
+
+    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 0, f"home live @ {viewport}: {overflow}px horizontal overflow"
+
+    open_palette_with_slash(page)
+    page.keyboard.type("repeat")
+    page.wait_for_function("document.querySelector('#memoji-answer-pane').textContent.includes('White Teeth')")
+    answer_text = page.text_content("#memoji-answer-pane")
+    assert "Listening right now on Spotify" in answer_text
+    top_track = load_fixture("dashboard")["spotify"]["top_tracks_last_month"][0]
+    assert top_track["title"] in answer_text
+    spotify_link = page.locator("#memoji-answer-pane a.memoji-answer-link").first
+    assert spotify_link.get_attribute("href") == NOW_PLAYING_LIVE["track"]["spotify_url"]
+
+    page.keyboard.press("Escape")
+    assert_clean(page, errors)
+
+
+def test_now_playing_home_reduced_motion(new_page, base_url):
+    page, errors = new_page(reduced_motion=True, api_overrides={"now-playing": json.dumps(NOW_PLAYING_LIVE)})
+    open_page(page, base_url, "/", settle_ms=800)
+
+    page.wait_for_selector("#memoji-bubble.is-live", timeout=5000)
+    assert page.locator("#memoji-live-dot").is_visible()
+    assert "White Teeth" in page.text_content(BUBBLE_TEXT)
+
+    infinite = page.evaluate("""() => document.getAnimations()
+        .filter(a => a.playState === 'running' && (() => {
+            try { return a.effect.getComputedTiming().iterations === Infinity; } catch { return false; }
+        })())
+        .map(a => a.animationName || 'web-animation')""")
+    assert infinite == [], f"looping animations under reduced motion: {infinite}"
+    assert_clean(page, errors)
+
+
+@pytest.mark.parametrize("viewport", ["1440x900", "390x844-touch", "320x568"])
+def test_now_playing_music_page_pill(new_page, base_url, viewport):
+    page, errors = new_page(viewport, api_overrides={"now-playing": json.dumps(NOW_PLAYING_LIVE)})
+    open_page(page, base_url, "/library/music", settle_ms=800)
+
+    slot = page.locator("#music-now-playing")
+    slot.wait_for(state="visible", timeout=5000)
+    pill = page.locator("#music-now-playing .now-playing-pill")
+    assert pill.is_visible()
+    assert pill.get_attribute("href") == NOW_PLAYING_LIVE["track"]["spotify_url"]
+    assert "White Teeth" in pill.text_content()
+    assert "Ruel" in pill.text_content()
+    assert page.locator("#music-now-playing .now-playing-dot").get_attribute("aria-hidden") == "true"
+
+    art_width = page.eval_on_selector("#music-now-playing .now-playing-art", "img => img.complete ? img.naturalWidth : 0")
+    assert art_width > 0
+
+    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 0, f"music live @ {viewport}: {overflow}px horizontal overflow"
+    assert_clean(page, errors)
+
+
+def test_now_playing_music_page_hidden_when_idle(new_page, base_url):
+    page, errors = new_page()
+    open_page(page, base_url, "/library/music", settle_ms=800)
+    assert page.locator("#music-now-playing").is_hidden()
+    assert_clean(page, errors)
+
+
+def test_now_playing_visibility_pause(new_page, base_url):
+    page, errors = new_page(api_overrides={"now-playing": json.dumps(NOW_PLAYING_LIVE)})
+    page.clock.install()
+
+    requests_seen = []
+    page.on("request", lambda r: requests_seen.append(r.url) if "/api/now-playing" in r.url else None)
+
+    page.goto(base_url + "/library/music", wait_until="load")
+    page.clock.run_for(1600)
+    page.wait_for_selector("#music-now-playing .now-playing-pill", timeout=5000)
+    count_initial = len(requests_seen)
+    assert count_initial == 1
+
+    # Emulate document.hidden = true: polling must stop even as time advances > 60s
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    page.clock.run_for(65_000)
+    assert len(requests_seen) == count_initial, "polled /api/now-playing while document.hidden was true"
+
+    # Return to visible: should immediately refresh since >= 15s elapsed
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    page.clock.run_for(200)
+    assert len(requests_seen) == count_initial + 1
+    assert_clean(page, errors)

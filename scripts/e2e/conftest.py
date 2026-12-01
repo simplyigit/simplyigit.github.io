@@ -198,6 +198,7 @@ def fixtures():
     for name in ("dashboard", "spotify", "movies", "projects"):
         with open(os.path.join(DATA_DIR, f"{name}.json"), encoding="utf-8") as f:
             out[name] = f.read()
+    out["now-playing"] = json.dumps({"success": True, "playing": False})
     return out
 
 

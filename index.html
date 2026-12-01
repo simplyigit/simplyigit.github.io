@@ -29,7 +29,7 @@
     <!-- Inter, JetBrains Mono & Playfair Display Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,700;1,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/assets/css/base.css?v=7.12">
-    <link rel="stylesheet" href="/assets/css/home.css?v=7.11">
+    <link rel="stylesheet" href="/assets/css/home.css?v=7.12">
     <script src="/assets/js/vt-nav.js?v=7.13"></script>
     <script>window.__PREFETCH_DASHBOARD__ = fetch("/api/dashboard", { priority: "high" }).then(r => r.ok ? r.json() : null).catch(() => null);</script>
     <!-- In <head> and render-blocking: the first frame already holds the content that page
@@ -40,7 +40,7 @@
     <link rel="modulepreload" href="/assets/js/modules/live-data.js">
     <link rel="modulepreload" href="/assets/js/modules/music-text.js">
     <link rel="modulepreload" href="/assets/js/modules/preview-player.js">
-    <script type="module" src="/assets/js/pages/index.js?v=7.18" blocking="render"></script>
+    <script type="module" src="/assets/js/pages/index.js?v=7.19" blocking="render"></script>
 </head>
 
 <body>
@@ -84,6 +84,7 @@
             </div>
             <button type="button" class="memoji-bubble" id="memoji-bubble" aria-haspopup="dialog" aria-keyshortcuts="/" title="Click or press / to ask me anything">
                 <span class="memoji-bubble-caret" aria-hidden="true">&gt;</span>
+                <span class="memoji-live-dot" id="memoji-live-dot" aria-hidden="true" hidden></span>
                 <span class="memoji-bubble-text" id="memoji-bubble-text" aria-live="polite">role: ML &amp; software developer</span>
                 <kbd class="memoji-bubble-key" aria-hidden="true">/</kbd>
             </button>

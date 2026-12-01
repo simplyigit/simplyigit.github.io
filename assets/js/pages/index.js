@@ -108,34 +108,55 @@ function initIndex() {
     const memojiTrigger = document.getElementById('memoji-trigger');
     const memojiBubble = document.getElementById('memoji-bubble');
     const memojiBubbleText = document.getElementById('memoji-bubble-text');
-    const statusContext = { track: null, film: null };
+    const memojiLiveDot = document.getElementById('memoji-live-dot');
+    const statusContext = { track: null, film: null, nowPlaying: null };
     let bubblePaused = false;
     let bubbleIndex = 0;
     let bubbleTimer = 0;
+    let paletteMod = null;
 
     const getStatusLines = () => {
-        const lines = ['role: ML & software developer'];
+        const lines = [];
+        if (statusContext.nowPlaying?.title) {
+            const np = statusContext.nowPlaying;
+            const title = displaySongTitle(np.title);
+            const artist = np.artist ? ` — ${np.artist}` : '';
+            lines.push({ text: `Listening now · ${title}${artist}`, isLive: true });
+        }
+        lines.push({ text: 'role: ML & software developer', isLive: false });
         if (statusContext.track) {
-            lines.push(`now looping: "${statusContext.track.title}" — ${statusContext.track.artist}`);
+            lines.push({ text: `now looping: "${statusContext.track.title}" — ${statusContext.track.artist}`, isLive: false });
         }
         if (statusContext.film) {
             const stars = statusContext.film.rating ? ` ${statusContext.film.rating}` : '';
-            lines.push(`last watched: ${statusContext.film.title}${stars}`);
+            lines.push({ text: `last watched: ${statusContext.film.title}${stars}`, isLive: false });
         }
-        lines.push('press / or click me to ask anything');
+        lines.push({ text: 'press / or click me to ask anything', isLive: false });
         return lines;
     };
 
-    const showBubbleLine = (text, { nod = false } = {}) => {
-        if (!memojiBubbleText || memojiBubbleText.textContent === text) return;
+    const showBubbleLine = (item, { nod = false } = {}) => {
+        const text = typeof item === 'string' ? item : item?.text;
+        const isLive = typeof item === 'object' ? Boolean(item?.isLive) : false;
+        if (!memojiBubbleText || !text) return;
+        const alreadySame = memojiBubbleText.textContent === text
+            && Boolean(memojiBubble?.classList.contains('is-live')) === isLive;
+        if (alreadySame) return;
+
+        const applyLine = () => {
+            memojiBubbleText.textContent = text;
+            if (memojiLiveDot) memojiLiveDot.hidden = !isLive;
+            memojiBubble?.classList.toggle('is-live', isLive);
+        };
+
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (reduced) {
-            memojiBubbleText.textContent = text;
+            applyLine();
             return;
         }
         memojiBubbleText.classList.add('is-switching');
         setTimeout(() => {
-            memojiBubbleText.textContent = text;
+            applyLine();
             memojiBubbleText.classList.remove('is-switching');
             if (nod) avatarCtrl?.nod?.();
         }, 160);
@@ -159,7 +180,8 @@ function initIndex() {
 
     const launchMemojiPalette = async () => {
         try {
-            const mod = await import('../modules/memoji-palette.js');
+            const mod = paletteMod || await import('../modules/memoji-palette.js');
+            paletteMod = mod;
             mod.setMemojiLiveContext(statusContext);
             await mod.openMemojiPalette({ onNod: () => avatarCtrl?.nod?.() });
         } catch {}
@@ -171,7 +193,13 @@ function initIndex() {
     const prewarmMemojiPalette = () => {
         if (paletteWarmed) return;
         paletteWarmed = true;
-        import('../modules/memoji-palette.js').then(mod => mod.prefetchMemojiQa()).catch(() => {});
+        import('../modules/memoji-palette.js')
+            .then(mod => {
+                paletteMod = mod;
+                mod.setMemojiLiveContext(statusContext);
+                return mod.prefetchMemojiQa();
+            })
+            .catch(() => {});
     };
     [memojiTrigger, memojiBubble].forEach(el => {
         el?.addEventListener('pointerenter', prewarmMemojiPalette, { once: true, passive: true });
@@ -182,6 +210,30 @@ function initIndex() {
         : (fn) => setTimeout(fn, 1500);
     if (document.readyState === 'complete') whenIdle(prewarmMemojiPalette);
     else window.addEventListener('load', () => whenIdle(prewarmMemojiPalette), { once: true });
+
+    let nowPlayingCleanup = null;
+    const startNowPlaying = () => {
+        import('../modules/now-playing.js')
+            .then(({ watchNowPlaying }) => {
+                nowPlayingCleanup = watchNowPlaying((state) => {
+                    if (state.playing && state.track) {
+                        statusContext.nowPlaying = state.track;
+                        paletteMod?.setMemojiLiveContext(statusContext);
+                        bubbleIndex = 0;
+                        showBubbleLine(getStatusLines()[0], { nod: true });
+                    } else if (statusContext.nowPlaying) {
+                        statusContext.nowPlaying = null;
+                        paletteMod?.setMemojiLiveContext(statusContext);
+                        bubbleIndex = 0;
+                        showBubbleLine(getStatusLines()[0], { nod: false });
+                    }
+                });
+            })
+            .catch(() => {});
+    };
+    if (document.readyState === 'complete') startNowPlaying();
+    else window.addEventListener('load', startNowPlaying, { once: true });
+    window.addEventListener('pagehide', () => nowPlayingCleanup?.());
 
     memojiTrigger?.addEventListener('click', launchMemojiPalette);
     memojiBubble?.addEventListener('click', launchMemojiPalette);

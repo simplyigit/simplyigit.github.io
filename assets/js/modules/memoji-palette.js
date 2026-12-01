@@ -1,12 +1,13 @@
 // "Ask the Memoji" prompt palette: native <dialog> modal powered by static curated Q&A JSON
 // plus live Spotify / Letterboxd context already loaded on the homepage.
 import { escapeHtml, safeUrl } from './core.js';
+import { displaySongTitle } from './music-text.js';
 
 let qaPromise = null;
 let dialogEl = null;
 let activeIndex = 0;
 let filteredItems = [];
-let liveContext = { track: null, film: null };
+let liveContext = { track: null, film: null, nowPlaying: null };
 let onNodCallback = null;
 
 function loadQaData() {
@@ -19,10 +20,22 @@ function loadQaData() {
 }
 
 function buildAnswerText(item) {
-    if (item.dynamic === 'music' && liveContext.track) {
-        const { title, artist, plays } = liveContext.track;
-        const countNote = plays ? ` (${plays} plays this month)` : '';
-        return `Right now I'm looping "${title}" by ${artist}${countNote}. Jump into Heavy Rotation to hear 30-second previews and see my top tracks, artists, and all-time favorite albums.`;
+    if (item.dynamic === 'music') {
+        if (liveContext.nowPlaying?.title) {
+            const npTitle = displaySongTitle(liveContext.nowPlaying.title);
+            const npArtist = liveContext.nowPlaying.artist ? ` by ${liveContext.nowPlaying.artist}` : '';
+            if (liveContext.track) {
+                const { title, artist, plays } = liveContext.track;
+                const countNote = plays ? ` (${plays} plays this month)` : '';
+                return `Listening right now on Spotify: "${npTitle}"${npArtist}. This month's #1 on repeat is "${title}" by ${artist}${countNote}.`;
+            }
+            return `Listening right now on Spotify: "${npTitle}"${npArtist}. Jump into Heavy Rotation to hear 30-second previews and see my top tracks, artists, and all-time favorite albums.`;
+        }
+        if (liveContext.track) {
+            const { title, artist, plays } = liveContext.track;
+            const countNote = plays ? ` (${plays} plays this month)` : '';
+            return `Right now I'm looping "${title}" by ${artist}${countNote}. Jump into Heavy Rotation to hear 30-second previews and see my top tracks, artists, and all-time favorite albums.`;
+        }
     }
     if (item.dynamic === 'cinema' && liveContext.film) {
         const { title, rating } = liveContext.film;
@@ -33,7 +46,10 @@ function buildAnswerText(item) {
 }
 
 function renderLinks(item) {
-    const links = Array.isArray(item.links) ? item.links : (item.link ? [item.link] : []);
+    const baseLinks = Array.isArray(item.links) ? item.links : (item.link ? [item.link] : []);
+    const links = item.dynamic === 'music' && liveContext.nowPlaying?.spotify_url
+        ? [{ label: 'Listen on Spotify ↗', href: liveContext.nowPlaying.spotify_url, external: true }, ...baseLinks]
+        : baseLinks;
     if (links.length === 0) return '';
     return `<div class="memoji-answer-links">${links.map(l => {
         const href = safeUrl(l.href);
@@ -169,6 +185,7 @@ function ensureDialog() {
     });
 
     dialog.__renderList = renderList;
+    dialog.__renderAnswer = renderAnswer;
     document.body.appendChild(dialog);
     dialogEl = dialog;
     return dialog;
@@ -181,6 +198,9 @@ export function prefetchMemojiQa() {
 
 export function setMemojiLiveContext(partial) {
     liveContext = { ...liveContext, ...partial };
+    if (dialogEl?.open && filteredItems[activeIndex]) {
+        dialogEl.__renderAnswer?.(filteredItems[activeIndex]);
+    }
 }
 
 export async function openMemojiPalette({ onNod } = {}) {

@@ -438,3 +438,97 @@ def test_fetch_lastfm_top_error_redacts_api_key(monkeypatch):
     assert "500" in msg
     assert "user.getTopTracks" in msg
     assert "super-secret-lfm-key" not in msg
+
+
+# --- Shared Spotify token cache & CAS writeback ---
+
+def test_get_spotify_access_token_reuses_fresh_cached_token(monkeypatch):
+    monkeypatch.setattr(sync_data.time, "time", lambda: 1_700_000_000)
+    monkeypatch.setattr(sync_data, "read_row", lambda u, k, row_key: {
+        "refresh_token": "rt-1",
+        "access_token": "at-cached",
+        "expires_at": 1_700_000_500,
+    })
+    monkeypatch.setattr(
+        sync_data.requests,
+        "post",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Spotify token endpoint should not be called")),
+    )
+    assert sync_data.get_spotify_access_token("https://supa.test", "srv", "cid", "sec") == "at-cached"
+
+
+def test_get_spotify_access_token_cas_writeback_and_conflict(monkeypatch):
+    monkeypatch.setattr(sync_data.time, "time", lambda: 1_700_000_000)
+    monkeypatch.setattr(sync_data, "read_row", lambda u, k, row_key: {
+        "refresh_token": "rt+old/1=",
+        "access_token": "at-almost-expired",
+        "expires_at": 1_700_000_100,  # within 300s margin
+    })
+
+    patches = []
+
+    def fake_post(url, **kwargs):
+        assert "accounts.spotify.com/api/token" in url
+        return type("R", (), {
+            "status_code": 200,
+            "json": lambda self: {"access_token": "at-new", "expires_in": 3600, "refresh_token": "rt-new"},
+        })()
+
+    def fake_patch(url, headers=None, json=None, timeout=None):
+        patches.append((url, headers, json))
+        return type("R", (), {"status_code": 200, "json": lambda self: []})()  # concurrent conflict
+
+    monkeypatch.setattr(sync_data.requests, "post", fake_post)
+    monkeypatch.setattr(sync_data.requests, "patch", fake_patch)
+    monkeypatch.setattr(sync_data, "upsert_row", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Must not upsert on conflict")))
+
+    token = sync_data.get_spotify_access_token("https://supa.test", "srv", "cid", "sec")
+    assert token == "at-new"
+    assert len(patches) == 1
+    assert "value->>refresh_token=eq.rt%2Bold%2F1%3D" in patches[0][0]
+    assert patches[0][1]["Prefer"] == "return=representation"
+    assert patches[0][2] == {"value": {"refresh_token": "rt-new", "access_token": "at-new", "expires_at": 1_700_003_600}}
+    assert sync_data.SYNC_PROBLEMS == []
+
+
+@pytest.mark.parametrize("mode", ["fresh_access", "rotated_refresh"])
+def test_get_spotify_access_token_recovers_from_invalid_grant(monkeypatch, mode):
+    monkeypatch.setattr(sync_data.time, "time", lambda: 1_700_000_000)
+    reads = [
+        {"refresh_token": "rt-stale"},
+        {"refresh_token": "rt-newer", "access_token": "at-concurrent", "expires_at": 1_700_001_000}
+        if mode == "fresh_access"
+        else {"refresh_token": "rt-newer"},
+    ]
+    monkeypatch.setattr(sync_data, "read_row", lambda u, k, row_key: reads.pop(0))
+
+    post_calls = []
+
+    def fake_post(url, data=None, headers=None, timeout=None):
+        post_calls.append(data["refresh_token"])
+        if data["refresh_token"] == "rt-stale":
+            return type("R", (), {"status_code": 400, "json": lambda self: {"error": "invalid_grant"}})()
+        return type("R", (), {"status_code": 200, "json": lambda self: {"access_token": "at-retried", "expires_in": 3600}})()
+
+    monkeypatch.setattr(sync_data.requests, "post", fake_post)
+    monkeypatch.setattr(sync_data.requests, "patch", lambda *a, **kw: type("R", (), {"status_code": 200, "json": lambda self: [{"key": "spotify_refresh_token"}]})())
+
+    got = sync_data.get_spotify_access_token("https://supa.test", "srv", "cid", "sec")
+    assert got == ("at-concurrent" if mode == "fresh_access" else "at-retried")
+    assert post_calls == (["rt-stale"] if mode == "fresh_access" else ["rt-stale", "rt-newer"])
+
+
+def test_get_spotify_access_token_upserts_when_no_row_existed(monkeypatch):
+    monkeypatch.setattr(sync_data.time, "time", lambda: 1_700_000_000)
+    monkeypatch.setenv("SPOTIFY_REFRESH_TOKEN", "rt-env-init")
+    monkeypatch.setattr(sync_data, "read_row", lambda u, k, row_key: None)
+    monkeypatch.setattr(
+        sync_data.requests,
+        "post",
+        lambda url, **kw: type("R", (), {"status_code": 200, "json": lambda self: {"access_token": "at-init", "expires_in": 3600}})(),
+    )
+    upserts = []
+    monkeypatch.setattr(sync_data, "upsert_row", lambda u, k, rk, val: upserts.append((rk, val)) or True)
+
+    assert sync_data.get_spotify_access_token("https://supa.test", "srv", "cid", "sec") == "at-init"
+    assert upserts == [("spotify_refresh_token", {"refresh_token": "rt-env-init", "access_token": "at-init", "expires_at": 1_700_003_600})]

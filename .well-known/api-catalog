@@ -25,6 +25,15 @@
       ]
     },
     {
+      "anchor": "https://simplyigit.me/api/now-playing",
+      "service-doc": [
+        {
+          "href": "https://simplyigit.me/library/music",
+          "type": "text/markdown"
+        }
+      ]
+    },
+    {
       "anchor": "https://simplyigit.me/api/movies",
       "service-doc": [
         {

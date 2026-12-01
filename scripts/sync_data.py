@@ -361,11 +361,52 @@ KNOWN_ARTISTS = {
 }
 
 
+TOKEN_EXPIRY_MARGIN = 300
+
+
+def cas_update_spotify_token(url, key, old_refresh, value):
+    """Conditionally updates `spotify_refresh_token` only if refresh_token still matches `old_refresh`.
+
+    Returns "updated", "conflict", or "error".
+    """
+    try:
+        encoded_old = urllib.parse.quote(old_refresh, safe="")
+        res = requests.patch(
+            f"{url}/rest/v1/portfolio_data?key=eq.spotify_refresh_token&value->>refresh_token=eq.{encoded_old}",
+            headers={
+                **supabase_headers(key),
+                "Content-Type": "application/json",
+                "Prefer": "return=representation",
+            },
+            json={"value": value},
+            timeout=15,
+        )
+        if res.status_code == 200:
+            rows = res.json()
+            return "updated" if isinstance(rows, list) and len(rows) > 0 else "conflict"
+        print(f"Failed to CAS-update spotify_refresh_token: HTTP {res.status_code}")
+    except Exception as e:
+        print(f"Failed to CAS-update spotify_refresh_token: {type(e).__name__}")
+    return "error"
+
+
+def _is_cached_access_token_fresh(row, now):
+    if not isinstance(row, dict):
+        return False
+    token = row.get("access_token")
+    expires_at = row.get("expires_at")
+    return isinstance(token, str) and bool(token) and isinstance(expires_at, (int, float)) and now < expires_at - TOKEN_EXPIRY_MARGIN
+
+
 def get_spotify_access_token(url, key, client_id, client_secret):
-    """Trades the stored refresh token for an access token, storing the new refresh token when Spotify
-    rotates it. Raises RuntimeError if no access token can be had."""
+    """Returns a cached or refreshed Spotify access token using CAS writeback and invalid_grant recovery."""
     stored = read_row(url, key, "spotify_refresh_token")
-    refresh_token = stored.get("refresh_token") if isinstance(stored, dict) else None
+    if _is_cached_access_token_fresh(stored, time.time()):
+        print("Reusing cached Spotify access token from Supabase.")
+        return stored["access_token"]
+
+    row_existed = isinstance(stored, dict) and bool(stored.get("refresh_token"))
+    refresh_token = stored.get("refresh_token") if row_existed else None
     if refresh_token:
         print("Retrieved refresh token from Supabase.")
     else:
@@ -377,23 +418,63 @@ def get_spotify_access_token(url, key, client_id, client_secret):
         raise RuntimeError("No Spotify refresh token in Supabase or the secrets")
 
     b64_auth = b64encode(f"{client_id}:{client_secret}".encode()).decode()
+
+    def request_token(rtok):
+        return requests.post(
+            'https://accounts.spotify.com/api/token',
+            data={'grant_type': 'refresh_token', 'refresh_token': rtok},
+            headers={'Authorization': f'Basic {b64_auth}'},
+            timeout=10,
+        )
+
     print("Requesting new access token from Spotify...")
-    token_resp = requests.post('https://accounts.spotify.com/api/token',
-                             data={'grant_type': 'refresh_token', 'refresh_token': refresh_token},
-                             headers={'Authorization': f'Basic {b64_auth}'},
-                             timeout=10)
+    token_resp = request_token(refresh_token)
+    if token_resp.status_code == 400:
+        try:
+            err_code = token_resp.json().get("error")
+        except Exception:
+            err_code = None
+        if err_code == "invalid_grant":
+            fresh = read_row(url, key, "spotify_refresh_token")
+            if _is_cached_access_token_fresh(fresh, time.time()):
+                print("Recovered from invalid_grant via fresh cached Spotify access token in Supabase.")
+                return fresh["access_token"]
+            newer_refresh = fresh.get("refresh_token") if isinstance(fresh, dict) else None
+            if newer_refresh and newer_refresh != refresh_token:
+                refresh_token = newer_refresh
+                row_existed = True
+                token_resp = request_token(refresh_token)
+
     if token_resp.status_code != 200:
         raise RuntimeError(f"Spotify refresh failed: {token_resp.status_code}")
 
     token_json = token_resp.json()
+    new_access = token_json.get('access_token')
+    expires_in = int(token_json.get('expires_in') or 3600)
     new_refresh = token_json.get('refresh_token')
-    if new_refresh and new_refresh != refresh_token:
-        if upsert_row(url, key, "spotify_refresh_token", {"refresh_token": new_refresh}):
-            print("Saved the rotated refresh token to Supabase.")
-        else:
+    effective_refresh = new_refresh or refresh_token
+    new_value = {
+        "refresh_token": effective_refresh,
+        "access_token": new_access,
+        "expires_at": int(time.time() + expires_in),
+    }
+
+    if row_existed:
+        cas_status = cas_update_spotify_token(url, key, refresh_token, new_value)
+        if cas_status == "updated":
+            print("Saved Spotify token bundle to Supabase via CAS.")
+        elif cas_status == "conflict":
+            print("Skipped Spotify token writeback: another writer rotated refresh_token concurrently.")
+        elif new_refresh and new_refresh != refresh_token:
             # Spotify may already have retired the old token, so the next run could fail to sign in
             report_problem("spotify token", "Spotify rotated the refresh token, but saving it to Supabase failed")
-    return token_json.get('access_token')
+    else:
+        if upsert_row(url, key, "spotify_refresh_token", new_value):
+            print("Saved initial Spotify token bundle to Supabase.")
+        elif new_refresh and new_refresh != refresh_token:
+            report_problem("spotify token", "Spotify rotated the refresh token, but saving it to Supabase failed")
+
+    return new_access
 
 
 def fetch_lastfm_top(lfm_key, lfm_user, retry_delays=(2, 5)):
@@ -1059,7 +1140,7 @@ def main():
     github_token = os.environ.get('GITHUB_TOKEN')
     
     url = os.environ.get("SUPABASE_URL", "").rstrip('/')
-    key = os.environ.get("SUPABASE_SERVICE_KEY")
+    key = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
     
     if not url or not key:
         print("Missing SUPABASE_URL or SUPABASE_SERVICE_KEY.")

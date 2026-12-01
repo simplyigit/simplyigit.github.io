@@ -1,0 +1,46 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://simplyigit.me/api/dashboard",
+      "service-doc": [
+        {
+          "href": "https://simplyigit.me/",
+          "type": "text/markdown"
+        }
+      ],
+      "describedby": [
+        {
+          "href": "https://github.com/simplyigit/simplyigit.github.io",
+          "type": "text/html"
+        }
+      ]
+    },
+    {
+      "anchor": "https://simplyigit.me/api/spotify",
+      "service-doc": [
+        {
+          "href": "https://simplyigit.me/library/music",
+          "type": "text/markdown"
+        }
+      ]
+    },
+    {
+      "anchor": "https://simplyigit.me/api/movies",
+      "service-doc": [
+        {
+          "href": "https://simplyigit.me/library/cinema",
+          "type": "text/markdown"
+        }
+      ]
+    },
+    {
+      "anchor": "https://simplyigit.me/api/projects",
+      "service-doc": [
+        {
+          "href": "https://simplyigit.me/projects/real-deepfake-or-ai",
+          "type": "text/markdown"
+        }
+      ]
+    }
+  ]
+}

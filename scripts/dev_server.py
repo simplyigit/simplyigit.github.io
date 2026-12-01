@@ -44,8 +44,18 @@ def load_vercel_config():
 
 
 def load_rewrites(config):
-    """Exact-path rewrites from vercel.json (the /api catch-all is handled separately)."""
-    return {r["source"]: r["destination"] for r in config.get("rewrites", []) if "(" not in r["source"]}
+    """Exact-path rewrites from vercel.json in declared order, preserving `has` header conditions."""
+    rules = []
+    for r in config.get("rewrites", []):
+        if "(" in r["source"]:
+            continue
+        conds = []
+        for cond in r.get("has", []):
+            if cond.get("type") == "header" and cond.get("key"):
+                pattern = re.compile(cond["value"], re.IGNORECASE) if "value" in cond else None
+                conds.append((cond["key"], pattern))
+        rules.append((r["source"], conds, r["destination"]))
+    return rules
 
 
 def load_redirects(config):
@@ -73,18 +83,31 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
 
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-type":
+            path = urlsplit(getattr(self, "request_path", self.path)).path
+            for pattern, headers in HEADERS:
+                if pattern.fullmatch(path):
+                    for k, v in headers:
+                        if k.lower() == "content-type":
+                            value = v
+        super().send_header(keyword, value)
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         # Vercel matches header sources against the requested path, before rewrites;
         # later matching rules override earlier headers of the same key.
         path = urlsplit(getattr(self, "request_path", self.path)).path
+        existing = {line.split(b":", 1)[0].decode("latin-1").lower() for line in getattr(self, "_headers_buffer", []) if b":" in line}
         resolved = {}
         for pattern, headers in HEADERS:
             if pattern.fullmatch(path):
                 for key, value in headers:
                     resolved[key.lower()] = (key, value)
-        for key, value in resolved.values():
-            self.send_header(key, value)
+        for key_lower, (key, value) in resolved.items():
+            if key_lower in ("content-type", "vary") and key_lower in existing:
+                continue
+            super().send_header(key, value)
         super().end_headers()
 
     def send_error(self, code, message=None, explain=None):
@@ -120,8 +143,23 @@ class DevHandler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             return ("done", None)
 
-        if path in REWRITES:
-            self.path = REWRITES[path] + query
+        matched_dest = None
+        for source, conds, dest in REWRITES:
+            if source != path:
+                continue
+            if all(
+                (self.headers.get(k) is not None and (pat is None or pat.search(self.headers.get(k, ""))))
+                for k, pat in conds
+            ):
+                matched_dest = dest
+                break
+
+        if matched_dest:
+            dest_parts = urlsplit(matched_dest)
+            if dest_parts.path.startswith("/api/"):
+                self.path = matched_dest
+                return ("api", dest_parts.path[len("/api/"):].strip("/"))
+            self.path = matched_dest + ("" if dest_parts.query else query)
         elif not os.path.splitext(path)[1] and os.path.isfile(os.path.join(ROOT, path.lstrip("/") + ".html")):
             # cleanUrls: /foo serves foo.html
             self.path = path + ".html" + query

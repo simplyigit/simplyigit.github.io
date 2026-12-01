@@ -54,8 +54,52 @@ def test_csp_hashes_are_all_in_use():
 
 def test_rewrite_destinations_exist():
     for rule in json.loads(read("vercel.json"))["rewrites"]:
-        if "$" not in rule["destination"]:
-            assert os.path.isfile(os.path.join(ROOT, rule["destination"].lstrip("/"))), rule
+        dest = rule["destination"].split("?", 1)[0]
+        if "$" not in dest:
+            rel = dest.lstrip("/")
+            if rel.startswith("api/") and not rel.endswith(".py"):
+                rel += ".py"
+            assert os.path.isfile(os.path.join(ROOT, rel)), rule
+
+
+def test_agent_readiness_markdown_negotiation_and_discovery():
+    config = json.loads(read("vercel.json"))
+    md_sources = {
+        r["source"]
+        for r in config.get("rewrites", [])
+        if any(
+            c.get("type") == "header" and c.get("key", "").lower() == "accept" and "text/markdown" in c.get("value", "")
+            for c in r.get("has", [])
+        )
+    }
+    assert {"/", "/library/music", "/library/cinema", "/projects/real-deepfake-or-ai"} <= md_sources
+
+    root_headers = {
+        h["key"].lower(): h["value"]
+        for r in config.get("headers", [])
+        if r["source"] == "/"
+        for h in r["headers"]
+    }
+    assert "accept" in root_headers.get("vary", "").lower()
+    assert 'rel="api-catalog"' in root_headers.get("link", "")
+    assert 'type="text/markdown"' in root_headers.get("link", "")
+
+    catalog = json.loads(read(".well-known/api-catalog"))
+    assert isinstance(catalog.get("linkset"), list) and len(catalog["linkset"]) >= 4
+    anchors = {entry["anchor"] for entry in catalog["linkset"]}
+    assert "https://simplyigit.me/api/dashboard" in anchors
+
+
+def test_markdown_endpoint_renders_all_pages():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("api_markdown", os.path.join(ROOT, "api", "markdown.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for page in ("home", "music", "cinema", "detector"):
+        md = mod.render_page_markdown(page)
+        assert md.startswith("# "), page
+        assert "mailto:" not in md.lower()
 
 
 @pytest.mark.parametrize("page", [p for p in PAGES if p != "library/reading.html"])

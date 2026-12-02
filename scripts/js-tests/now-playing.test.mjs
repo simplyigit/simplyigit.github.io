@@ -34,7 +34,7 @@ function setupDom({ hidden = false, readyState = 'complete' } = {}) {
 }
 
 setupDom();
-const { normalizeNowPlaying, watchNowPlaying } = await import('../../assets/js/modules/now-playing.js');
+const { normalizeNowPlaying, watchNowPlaying, quantizeDominantColor } = await import('../../assets/js/modules/now-playing.js');
 
 test('normalizeNowPlaying handles active tracks, sanitizes unsafe URLs, and returns idle otherwise', () => {
     const active = normalizeNowPlaying({
@@ -111,4 +111,20 @@ test('watchNowPlaying deduplicates identical updates and pauses while document.h
 
     cleanup();
     globalThis.fetch = origFetch;
+});
+
+test('quantizeDominantColor picks dominant vibrant cluster instead of muddy average', () => {
+    // Mix of crimson red, sky blue, and grey backdrop (averaging would turn muddy grey)
+    const pixels = [];
+    for (let i = 0; i < 60; i++) pixels.push(110, 110, 110, 255); // neutral grey backdrop
+    for (let i = 0; i < 40; i++) pixels.push(220, 42, 60, 255);   // vibrant crimson
+    for (let i = 0; i < 20; i++) pixels.push(55, 160, 235, 255);  // sky blue
+    const rgb = quantizeDominantColor(new Uint8ClampedArray(pixels));
+    assert.ok(Array.isArray(rgb) && rgb.length === 3);
+    assert.ok(rgb[0] > 190 && rgb[1] < 80 && rgb[2] < 90, `expected crimson dominant, got ${rgb}`);
+
+    // Pure monochrome falls back to clean silver glow
+    const mono = [];
+    for (let i = 0; i < 40; i++) mono.push(90, 90, 90, 255);
+    assert.deepEqual(quantizeDominantColor(new Uint8ClampedArray(mono)), [200, 212, 226]);
 });

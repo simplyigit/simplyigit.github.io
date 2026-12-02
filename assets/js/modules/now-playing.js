@@ -1,5 +1,110 @@
-// Deferred, visibility-aware poller for /api/now-playing
+// Deferred, visibility-aware poller for /api/now-playing + ColorThief-style cover color extractor
 import { safeUrl } from './core.js';
+
+const COLOR_CACHE = new Map();
+const MAX_COLOR_CACHE = 16;
+
+// Quantize RGBA pixel data into 4-bit-per-channel color buckets (ColorThief-style clustering)
+// and select the strongest vibrant cluster so multi-hue album covers yield a rich dominant color
+// instead of averaging opposite hues into muddy grey.
+export function quantizeDominantColor(rgba) {
+    if (!rgba || rgba.length < 4) return null;
+    const vibrantBuckets = new Map();
+    const fallbackBuckets = new Map();
+
+    const addPixel = (map, r, g, b) => {
+        const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+        let bucket = map.get(key);
+        if (!bucket) {
+            bucket = { count: 0, r: 0, g: 0, b: 0 };
+            map.set(key, bucket);
+        }
+        bucket.count++;
+        bucket.r += r;
+        bucket.g += g;
+        bucket.b += b;
+    };
+
+    for (let i = 0; i < rgba.length; i += 4) {
+        if (rgba[i + 3] < 125) continue;
+        const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        addPixel(fallbackBuckets, r, g, b);
+        if (max < 28 || min > 235) continue;
+        addPixel(vibrantBuckets, r, g, b);
+    }
+
+    const pickWinner = (map, preferChroma) => {
+        let best = null;
+        let bestScore = -1;
+        for (const bucket of map.values()) {
+            const r = bucket.r / bucket.count;
+            const g = bucket.g / bucket.count;
+            const b = bucket.b / bucket.count;
+            const max = Math.max(r, g, b);
+            const min = Math.min(r, g, b);
+            const sat = max ? (max - min) / max : 0;
+            const val = max / 255;
+            if (preferChroma && sat < 0.14) continue;
+            const score = bucket.count * (0.15 + sat * sat * 3.8) * (0.35 + val * 0.65);
+            if (score > bestScore) {
+                bestScore = score;
+                best = [r, g, b, sat, max];
+            }
+        }
+        return best;
+    };
+
+    let winner = pickWinner(vibrantBuckets, true)
+        || pickWinner(vibrantBuckets, false)
+        || pickWinner(fallbackBuckets, false);
+    if (!winner) return null;
+
+    let [r, g, b, sat, max] = winner;
+    // Pure monochrome/B&W cover: use a clean cool-silver glow that stays readable on dark glass
+    if (sat < 0.08) return [200, 212, 226];
+    // Lift dark saturated covers so the bubble/dock glow pops against deep navy glass
+    if (max > 0 && max < 185) {
+        const scale = 215 / max;
+        r = Math.min(255, r * scale);
+        g = Math.min(255, g * scale);
+        b = Math.min(255, b * scale);
+    }
+    return [Math.round(r), Math.round(g), Math.round(b)];
+}
+
+export function extractDominantColor(url) {
+    if (!url) return Promise.resolve(null);
+    if (COLOR_CACHE.has(url)) return Promise.resolve(COLOR_CACHE.get(url));
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onerror = () => resolve(null);
+        img.onload = () => {
+            try {
+                const size = 40;
+                const canvas = document.createElement('canvas');
+                canvas.width = size;
+                canvas.height = size;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(img, 0, 0, size, size);
+                const { data } = ctx.getImageData(0, 0, size, size);
+                const rgb = quantizeDominantColor(data);
+                if (rgb) {
+                    if (COLOR_CACHE.size >= MAX_COLOR_CACHE) {
+                        COLOR_CACHE.delete(COLOR_CACHE.keys().next().value);
+                    }
+                    COLOR_CACHE.set(url, rgb);
+                }
+                resolve(rgb);
+            } catch {
+                resolve(null);
+            }
+        };
+        img.src = url;
+    });
+}
 
 export function normalizeNowPlaying(data) {
     const rawTitle = typeof data?.track?.title === 'string' ? data.track.title.trim() : '';

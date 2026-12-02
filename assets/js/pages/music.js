@@ -1,4 +1,4 @@
-import { initAmbientMesh, loadGenieMorphWhenIdle, setAmbientTint, initGlobalReveal, initGlassParallax, initLibraryKeys, smoothMorph, morphText, toTransitionSlug, escapeHtml, safeUrl, safeCssUrl, safeRgb } from '../modules/core.js';
+import { initAmbientMesh, loadGenieMorphWhenIdle, setAmbientTint, imageColor, initGlobalReveal, initGlassParallax, initLibraryKeys, smoothMorph, morphText, toTransitionSlug, escapeHtml, safeUrl, safeCssUrl, safeRgb } from '../modules/core.js';
 import { getCachedData, setCachedData } from '../modules/cache.js';
 import { loadLiveData } from '../modules/live-data.js';
 import { displaySongTitle, shortArtistNameHtml } from '../modules/music-text.js';
@@ -574,11 +574,15 @@ function initMusic() {
     });
 
     const nowPlayingSlot = document.getElementById("music-now-playing");
+    let npColorSeq = 0;
+    let extractNpColor = null;
     const renderNowPlaying = (state) => {
         if (!nowPlayingSlot) return;
         if (!state?.playing || !state.track?.title) {
+            npColorSeq++;
             nowPlayingSlot.classList.remove("is-visible");
             nowPlayingSlot.hidden = true;
+            nowPlayingSlot.style.removeProperty("--np-color-rgb");
             nowPlayingSlot.innerHTML = "";
             return;
         }
@@ -593,9 +597,8 @@ function initMusic() {
 
         nowPlayingSlot.innerHTML = `
             <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="now-playing-pill" aria-label="${escapeHtml(ariaLabel)}">
-                <span class="now-playing-dot" aria-hidden="true"></span>
-                ${cover ? `<img src="${escapeHtml(cover)}" alt="" class="now-playing-art" width="24" height="24" decoding="async">` : ''}
-                <span class="now-playing-label">NOW PLAYING</span>
+                ${cover ? `<img src="${escapeHtml(cover)}" alt="" class="now-playing-art" width="28" height="28" decoding="async">` : ''}
+                <span class="now-playing-bars" aria-hidden="true"><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span></span>
                 <span class="now-playing-track">
                     <span class="now-playing-title">${escapeHtml(shownTitle)}</span>${artist ? `<span class="now-playing-sep" aria-hidden="true"> — </span><span class="now-playing-artist">${escapeHtml(artist)}</span>` : ''}
                 </span>
@@ -607,12 +610,25 @@ function initMusic() {
         } else {
             requestAnimationFrame(() => nowPlayingSlot.classList.add("is-visible"));
         }
+
+        const seq = ++npColorSeq;
+        if (cover) {
+            const getColor = typeof extractNpColor === "function" ? extractNpColor : imageColor;
+            getColor(cover).then((rgb) => {
+                if (seq !== npColorSeq) return;
+                if (rgb) nowPlayingSlot.style.setProperty("--np-color-rgb", rgb.join(", "));
+                else nowPlayingSlot.style.removeProperty("--np-color-rgb");
+            }).catch(() => {});
+        } else {
+            nowPlayingSlot.style.removeProperty("--np-color-rgb");
+        }
     };
 
     let nowPlayingCleanup = null;
     const startNowPlaying = () => {
         import('../modules/now-playing.js')
-            .then(({ watchNowPlaying }) => {
+            .then(({ watchNowPlaying, extractDominantColor }) => {
+                extractNpColor = extractDominantColor;
                 nowPlayingCleanup = watchNowPlaying(renderNowPlaying);
             })
             .catch(() => {});

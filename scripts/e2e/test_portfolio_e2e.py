@@ -663,13 +663,29 @@ def test_now_playing_home_memoji_and_palette(new_page, base_url, viewport):
     open_page(page, base_url, "/", settle_ms=800)
 
     page.wait_for_selector("#memoji-bubble.is-live", timeout=5000)
-    dot = page.locator("#memoji-live-dot")
-    assert dot.is_visible()
-    assert dot.get_attribute("aria-hidden") == "true"
+    assert page.locator("#memoji-live-dot").count() == 0
     bubble_text = page.text_content(BUBBLE_TEXT)
     assert "Listening now" in bubble_text
     assert "White Teeth" in bubble_text
-    assert "Ruel" in bubble_text
+    assert "Ruel" not in bubble_text
+
+    # Clicking the live bubble morphs it into a 3:4 card with cover, artist & Last.fm link
+    page.locator("#memoji-bubble").click()
+    card = page.locator("#memoji-np-card")
+    card.wait_for(state="visible", timeout=3000)
+    page.wait_for_timeout(420)
+    box = card.bounding_box()
+    assert abs((box["width"] / box["height"]) - 0.75) < 0.04, f"expected 3:4 card, got {box}"
+    assert "White Teeth" in card.text_content()
+    assert "Ruel" in card.text_content()
+    lastfm = card.locator(".memoji-np-lastfm")
+    assert "stalk on lastfm" in lastfm.text_content().lower()
+    assert lastfm.get_attribute("href") == "https://www.last.fm/user/simplyigit"
+    cover_w = page.eval_on_selector("#memoji-np-card .memoji-np-cover", "img => img.complete ? img.naturalWidth : 0")
+    assert cover_w > 0
+
+    page.keyboard.press("Escape")
+    card.wait_for(state="hidden", timeout=3000)
 
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 0, f"home live @ {viewport}: {overflow}px horizontal overflow"
@@ -693,7 +709,6 @@ def test_now_playing_home_reduced_motion(new_page, base_url):
     open_page(page, base_url, "/", settle_ms=800)
 
     page.wait_for_selector("#memoji-bubble.is-live", timeout=5000)
-    assert page.locator("#memoji-live-dot").is_visible()
     assert "White Teeth" in page.text_content(BUBBLE_TEXT)
 
     infinite = page.evaluate("""() => document.getAnimations()
@@ -717,7 +732,10 @@ def test_now_playing_music_page_pill(new_page, base_url, viewport):
     assert pill.get_attribute("href") == NOW_PLAYING_LIVE["track"]["spotify_url"]
     assert "White Teeth" in pill.text_content()
     assert "Ruel" in pill.text_content()
-    assert page.locator("#music-now-playing .now-playing-dot").get_attribute("aria-hidden") == "true"
+    assert "NOW PLAYING" not in pill.text_content()
+    assert page.locator("#music-now-playing .now-playing-dot").count() == 0
+    assert page.locator("#music-now-playing .now-playing-bars").get_attribute("aria-hidden") == "true"
+    assert page.locator("#music-now-playing .now-playing-bars .eq-bar").count() == 4
 
     art_width = page.eval_on_selector("#music-now-playing .now-playing-art", "img => img.complete ? img.naturalWidth : 0")
     assert art_width > 0

@@ -27,7 +27,7 @@
     <link rel="dns-prefetch" href="https://wsrv.nl">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@1,400&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/assets/css/base.css?v=7.12">
-    <link rel="stylesheet" href="/assets/css/music.css?v=7.22">
+    <link rel="stylesheet" href="/assets/css/music.css?v=7.23">
     <script src="/assets/js/vt-nav.js?v=7.13"></script>
     <script>window.__PREFETCH_SPOTIFY__ = fetch("/api/spotify", { priority: "high" }).then(r => r.ok ? r.json() : null).catch(() => null);</script>
     <!-- In <head> and render-blocking: the first frame already holds the content that page
@@ -37,7 +37,7 @@
     <link rel="modulepreload" href="/assets/js/modules/live-data.js">
     <link rel="modulepreload" href="/assets/js/modules/music-text.js">
     <link rel="modulepreload" href="/assets/js/modules/preview-player.js">
-    <script type="module" src="/assets/js/pages/music.js?v=7.32" blocking="render"></script>
+    <script type="module" src="/assets/js/pages/music.js?v=7.33" blocking="render"></script>
 </head>
 
 <body>
@@ -104,7 +104,6 @@
                         </div>
                     </div>
                 </div>
-                <div class="now-playing-slot" id="music-now-playing" hidden aria-live="polite"></div>
             </div>
 
             <div class="music-panes-container" id="music-panes-container">
@@ -136,6 +135,7 @@
             <p class="footer-sync" id="footer-sync" hidden><span class="footer-sync-dot" aria-hidden="true"></span><time></time></p>
         </footer>
     </div>
+    <div class="now-playing-dock" id="music-now-playing" hidden aria-live="polite"></div>
 </body>
 
 

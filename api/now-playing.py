@@ -30,8 +30,12 @@ def _load_config():
     client_id = (os.environ.get("CLIENT_ID") or os.environ.get("SPOTIFY_CLIENT_ID") or "").strip()
     client_secret = (os.environ.get("CLIENT_SECRET") or os.environ.get("SPOTIFY_CLIENT_SECRET") or "").strip()
     supabase_url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
-    # Strictly SUPABASE_SERVICE_ROLE_KEY: never fall back to SUPABASE_ANON_KEY for private token rows.
-    service_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+    # Strictly service key (matches scripts/sync_data.py): never fall back to SUPABASE_ANON_KEY.
+    service_key = (
+        os.environ.get("SUPABASE_SERVICE_KEY")
+        or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or ""
+    ).strip()
     if not all((client_id, client_secret, supabase_url, service_key)):
         return None
     return {

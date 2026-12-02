@@ -27,6 +27,7 @@ def np_mod(monkeypatch):
     monkeypatch.setenv("CLIENT_SECRET", "test-client-secret")
     monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
+    monkeypatch.delenv("SUPABASE_SERVICE_KEY", raising=False)
     monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
     monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
     monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
@@ -410,3 +411,11 @@ def test_head_request_returns_200_with_empty_body(np_mod, monkeypatch):
     assert h.status == 200
     assert int(h.headers["Content-Length"]) > 0
     assert h.wfile.getvalue() == b""
+
+
+def test_accepts_supabase_service_key_alias(np_mod, monkeypatch):
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "test-service-key-alias")
+    cfg = np_mod._load_config()
+    assert cfg is not None
+    assert cfg["service_key"] == "test-service-key-alias"

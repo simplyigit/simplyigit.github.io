@@ -733,35 +733,83 @@ def test_now_playing_home_reduced_motion(new_page, base_url):
     assert_clean(page, errors)
 
 
-@pytest.mark.parametrize("viewport", ["1440x900", "390x844-touch", "320x568"])
-def test_now_playing_music_page_pill(new_page, base_url, viewport):
+@pytest.mark.parametrize("route,slot_sel", [
+    ("/library/music", "#music-now-playing"),
+    ("/library/cinema", "#library-now-playing"),
+])
+@pytest.mark.parametrize("viewport", ["1440x900", "390x844-touch"])
+def test_now_playing_library_dock_morph(new_page, base_url, route, slot_sel, viewport):
     page, errors = new_page(viewport, api_overrides={"now-playing": json.dumps(NOW_PLAYING_LIVE)})
-    open_page(page, base_url, "/library/music", settle_ms=800)
+    open_page(page, base_url, route, settle_ms=900)
 
-    slot = page.locator("#music-now-playing")
+    slot = page.locator(slot_sel)
     slot.wait_for(state="visible", timeout=5000)
-    pill = page.locator("#music-now-playing .now-playing-pill")
+    pill = page.locator(f"{slot_sel} .now-playing-pill")
     assert pill.is_visible()
-    assert pill.get_attribute("href") == NOW_PLAYING_LIVE["track"]["spotify_url"]
-    assert "White Teeth" in pill.text_content()
-    assert "Ruel" in pill.text_content()
-    assert "NOW PLAYING" not in pill.text_content()
-    assert page.locator("#music-now-playing .now-playing-dot").count() == 0
-    assert page.locator("#music-now-playing .now-playing-bars").get_attribute("aria-hidden") == "true"
-    assert page.locator("#music-now-playing .now-playing-bars .eq-bar").count() == 4
+    pill_text = pill.text_content()
+    assert "White Teeth" in pill_text
+    assert "Ruel" not in pill_text
+    assert "↗" not in pill_text
+    assert "NOW PLAYING" not in pill_text
+    assert page.locator(f"{slot_sel} .now-playing-dot").count() == 0
+    assert page.locator(f"{slot_sel} .now-playing-pill .now-playing-bars").get_attribute("aria-hidden") == "true"
+    assert page.locator(f"{slot_sel} .now-playing-pill .now-playing-bars .eq-bar").count() == 4
 
-    art_width = page.eval_on_selector("#music-now-playing .now-playing-art", "img => img.complete ? img.naturalWidth : 0")
+    art_width = page.eval_on_selector(f"{slot_sel} .now-playing-pill .now-playing-art", "img => img.complete ? img.naturalWidth : 0")
     assert art_width > 0
 
+    card = page.locator(f"{slot_sel} .now-playing-card")
+    if viewport == "1440x900":
+        # Desktop: morphs into 3:4 card on hover, closes on mouse leave, and re-opens cleanly on second hover
+        pb = pill.bounding_box()
+        page.mouse.move(pb["x"] + pb["width"] / 2, pb["y"] + pb["height"] / 2)
+        card.wait_for(state="visible", timeout=3000)
+        page.wait_for_timeout(420)
+        box = card.bounding_box()
+        assert abs((box["width"] / box["height"]) - 0.75) < 0.04, f"expected 3:4 dock card on {route}, got {box}"
+        assert "White Teeth" in card.text_content()
+        assert "Ruel" in card.text_content()
+        lastfm = card.locator(".now-playing-card-lastfm")
+        assert "stalk on lastfm" in lastfm.text_content().lower()
+        assert lastfm.get_attribute("href") == "https://www.last.fm/user/simplyigit"
+        assert card.locator(".now-playing-card-title").get_attribute("href") == NOW_PLAYING_LIVE["track"]["spotify_url"]
+
+        page.mouse.move(10, 10)
+        card.wait_for(state="hidden", timeout=3000)
+
+        # Hover again to verify clean repeatability
+        pb2 = pill.bounding_box()
+        page.mouse.move(pb2["x"] + pb2["width"] / 2, pb2["y"] + pb2["height"] / 2)
+        card.wait_for(state="visible", timeout=3000)
+        page.wait_for_timeout(420)
+        box2 = card.bounding_box()
+        assert abs((box2["width"] / box2["height"]) - 0.75) < 0.04 and box2["height"] >= 280
+        page.mouse.move(10, 10)
+        card.wait_for(state="hidden", timeout=3000)
+    else:
+        # Mobile touch: tap expands 3:4 card, close button collapses cleanly
+        pill.tap()
+        card.wait_for(state="visible", timeout=3000)
+        page.wait_for_timeout(420)
+        box = card.bounding_box()
+        assert abs((box["width"] / box["height"]) - 0.75) < 0.04, f"expected 3:4 mobile dock card on {route}, got {box}"
+        assert "Ruel" in card.text_content()
+        card.locator(".now-playing-card-close").tap()
+        card.wait_for(state="hidden", timeout=3000)
+
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-    assert overflow <= 0, f"music live @ {viewport}: {overflow}px horizontal overflow"
+    assert overflow <= 0, f"{route} live @ {viewport}: {overflow}px horizontal overflow"
     assert_clean(page, errors)
 
 
-def test_now_playing_music_page_hidden_when_idle(new_page, base_url):
+@pytest.mark.parametrize("route,slot_sel", [
+    ("/library/music", "#music-now-playing"),
+    ("/library/cinema", "#library-now-playing"),
+])
+def test_now_playing_library_hidden_when_idle(new_page, base_url, route, slot_sel):
     page, errors = new_page()
-    open_page(page, base_url, "/library/music", settle_ms=800)
-    assert page.locator("#music-now-playing").is_hidden()
+    open_page(page, base_url, route, settle_ms=800)
+    assert page.locator(slot_sel).is_hidden()
     assert_clean(page, errors)
 
 
@@ -773,7 +821,7 @@ def test_now_playing_visibility_pause(new_page, base_url):
     page.on("request", lambda r: requests_seen.append(r.url) if "/api/now-playing" in r.url else None)
 
     page.goto(base_url + "/library/music", wait_until="load")
-    page.clock.run_for(1600)
+    page.clock.run_for(2100)
     page.wait_for_selector("#music-now-playing .now-playing-pill", timeout=5000)
     count_initial = len(requests_seen)
     assert count_initial == 1

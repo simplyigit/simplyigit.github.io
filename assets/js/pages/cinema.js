@@ -588,6 +588,20 @@ function initCinema() {
         loadSeed: () => import('../modules/seed-data.js').then(m => m.SEED_MOVIES),
         render
     });
+
+    const nowPlayingSlot = document.getElementById("library-now-playing");
+    let nowPlayingCleanup = null;
+    const startNowPlaying = () => {
+        if (!nowPlayingSlot) return;
+        import('../modules/now-playing.js')
+            .then(({ mountNowPlayingDock }) => {
+                nowPlayingCleanup = mountNowPlayingDock(nowPlayingSlot);
+            })
+            .catch(() => {});
+    };
+    if (document.readyState === "complete") startNowPlaying();
+    else window.addEventListener("load", startNowPlaying, { once: true });
+    window.addEventListener("pagehide", () => nowPlayingCleanup?.());
 }
 
 if (document.readyState === 'loading') {

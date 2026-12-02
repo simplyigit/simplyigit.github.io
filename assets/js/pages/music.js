@@ -574,62 +574,12 @@ function initMusic() {
     });
 
     const nowPlayingSlot = document.getElementById("music-now-playing");
-    let npColorSeq = 0;
-    let extractNpColor = null;
-    const renderNowPlaying = (state) => {
-        if (!nowPlayingSlot) return;
-        if (!state?.playing || !state.track?.title) {
-            npColorSeq++;
-            nowPlayingSlot.classList.remove("is-visible");
-            nowPlayingSlot.hidden = true;
-            nowPlayingSlot.style.removeProperty("--np-color-rgb");
-            nowPlayingSlot.innerHTML = "";
-            return;
-        }
-        const track = state.track;
-        const shownTitle = displaySongTitle(track.title);
-        const artist = track.artist || "";
-        const href = safeUrl(track.spotify_url) || `https://open.spotify.com/search/${encodeURIComponent(`${track.title} ${artist}`.trim())}`;
-        const cover = safeUrl(track.cover_url);
-        const ariaLabel = artist
-            ? `Now playing on Spotify: ${shownTitle} by ${artist}`
-            : `Now playing on Spotify: ${shownTitle}`;
-
-        nowPlayingSlot.innerHTML = `
-            <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="now-playing-pill" aria-label="${escapeHtml(ariaLabel)}">
-                ${cover ? `<img src="${escapeHtml(cover)}" alt="" class="now-playing-art" width="28" height="28" decoding="async">` : ''}
-                <span class="now-playing-bars" aria-hidden="true"><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span></span>
-                <span class="now-playing-track">
-                    <span class="now-playing-title">${escapeHtml(shownTitle)}</span>${artist ? `<span class="now-playing-sep" aria-hidden="true"> — </span><span class="now-playing-artist">${escapeHtml(artist)}</span>` : ''}
-                </span>
-                <span class="now-playing-arrow" aria-hidden="true">↗</span>
-            </a>`;
-        nowPlayingSlot.hidden = false;
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            nowPlayingSlot.classList.add("is-visible");
-        } else {
-            requestAnimationFrame(() => nowPlayingSlot.classList.add("is-visible"));
-        }
-
-        const seq = ++npColorSeq;
-        if (cover) {
-            const getColor = typeof extractNpColor === "function" ? extractNpColor : imageColor;
-            getColor(cover).then((rgb) => {
-                if (seq !== npColorSeq) return;
-                if (rgb) nowPlayingSlot.style.setProperty("--np-color-rgb", rgb.join(", "));
-                else nowPlayingSlot.style.removeProperty("--np-color-rgb");
-            }).catch(() => {});
-        } else {
-            nowPlayingSlot.style.removeProperty("--np-color-rgb");
-        }
-    };
-
     let nowPlayingCleanup = null;
     const startNowPlaying = () => {
+        if (!nowPlayingSlot) return;
         import('../modules/now-playing.js')
-            .then(({ watchNowPlaying, extractDominantColor }) => {
-                extractNpColor = extractDominantColor;
-                nowPlayingCleanup = watchNowPlaying(renderNowPlaying);
+            .then(({ mountNowPlayingDock }) => {
+                nowPlayingCleanup = mountNowPlayingDock(nowPlayingSlot);
             })
             .catch(() => {});
     };

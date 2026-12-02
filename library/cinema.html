@@ -27,7 +27,7 @@
     <link
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@1,400&display=swap"
         rel="stylesheet">
-    <link rel="stylesheet" href="/assets/css/base.css?v=7.12">
+    <link rel="stylesheet" href="/assets/css/base.css?v=7.13">
     <link rel="stylesheet" href="/assets/css/cinema.css?v=7.16">
     <script src="/assets/js/vt-nav.js?v=7.13"></script>
     <script>window.__PREFETCH_MOVIES__ = fetch("/api/movies", { priority: "high" }).then(r => r.ok ? r.json() : null).catch(() => null);</script>
@@ -36,7 +36,7 @@
     <link rel="modulepreload" href="/assets/js/modules/core.js">
     <link rel="modulepreload" href="/assets/js/modules/cache.js">
     <link rel="modulepreload" href="/assets/js/modules/live-data.js">
-    <script type="module" src="/assets/js/pages/cinema.js?v=7.27" blocking="render"></script>
+    <script type="module" src="/assets/js/pages/cinema.js?v=7.28" blocking="render"></script>
 </head>
 
 <body>
@@ -101,6 +101,7 @@
             <p class="footer-sync" id="footer-sync" hidden><span class="footer-sync-dot" aria-hidden="true"></span><time></time></p>
         </footer>
     </div>
+    <div class="now-playing-dock" id="library-now-playing" hidden aria-live="polite"></div>
 </body>
 
 </html>

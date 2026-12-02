@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CACHE_HEADER = "public, max-age=15, s-maxage=20, stale-while-revalidate=40"
+CACHE_HEADER = "public, max-age=8, s-maxage=10, stale-while-revalidate=20"
 NO_CACHE_HEADER = "no-store, no-cache, must-revalidate, max-age=0"
 TOKEN_EXPIRY_MARGIN = 90
 REQUEST_TIMEOUT = 4

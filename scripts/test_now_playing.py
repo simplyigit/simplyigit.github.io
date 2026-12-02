@@ -122,7 +122,7 @@ def test_active_track_playback_payload_cover_and_headers(np_mod, monkeypatch):
     h.run()
     assert h.status == 200
     assert h.headers["Content-Type"] == "application/json"
-    assert h.headers["Cache-Control"] == "public, max-age=15, s-maxage=20, stale-while-revalidate=40"
+    assert h.headers["Cache-Control"] == "public, max-age=8, s-maxage=10, stale-while-revalidate=20"
     assert h.headers["Access-Control-Allow-Origin"] == "*"
 
     body = json.loads(h.wfile.getvalue().decode("utf-8"))

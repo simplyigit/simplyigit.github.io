@@ -124,10 +124,10 @@ export function normalizeNowPlaying(data) {
     };
 }
 
-export function watchNowPlaying(onUpdate, { intervalMs = 30000 } = {}) {
+export function watchNowPlaying(onUpdate, { intervalMs = 15000 } = {}) {
     if (typeof onUpdate !== 'function') return () => {};
 
-    const VISIBILITY_REFRESH_MS = 15000;
+    const VISIBILITY_REFRESH_MS = 8000;
     let disposed = false;
     let started = false;
     let lastKey = null;

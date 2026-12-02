@@ -116,9 +116,12 @@ function initIndex() {
     let bubblePaused = false;
     let bubbleIndex = 0;
     let bubbleTimer = 0;
+    let bubbleSwitchTimer = 0;
+    let bubbleWidthAnim = null;
     let paletteMod = null;
     let npCardOpen = false;
-    let npMorphAnim = null;
+    let npMorphAnims = [];
+    let npMorphToken = 0;
     let npColorSeq = 0;
     let npColorRgb = null;
 
@@ -193,16 +196,42 @@ function initIndex() {
         };
 
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        clearTimeout(bubbleSwitchTimer);
+        if (bubbleWidthAnim) {
+            try { bubbleWidthAnim.cancel(); } catch {}
+            bubbleWidthAnim = null;
+        }
         if (reduced) {
+            memojiBubbleText.classList.remove('is-switching', 'is-entering');
             applyLine();
             return;
         }
+        memojiBubbleText.classList.remove('is-entering');
         memojiBubbleText.classList.add('is-switching');
-        setTimeout(() => {
+        bubbleSwitchTimer = setTimeout(() => {
+            bubbleSwitchTimer = 0;
+            const beforeW = memojiBubble ? memojiBubble.getBoundingClientRect().width : 0;
             applyLine();
+            const afterW = memojiBubble ? memojiBubble.getBoundingClientRect().width : 0;
+            if (memojiBubble && beforeW > 0 && afterW > 0 && Math.abs(afterW - beforeW) > 1) {
+                const anim = memojiBubble.animate([
+                    { width: `${beforeW.toFixed(1)}px` },
+                    { width: `${afterW.toFixed(1)}px` }
+                ], {
+                    duration: 280,
+                    easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
+                });
+                bubbleWidthAnim = anim;
+                const clear = () => { if (bubbleWidthAnim === anim) bubbleWidthAnim = null; };
+                anim.onfinish = clear;
+                anim.oncancel = clear;
+            }
             memojiBubbleText.classList.remove('is-switching');
+            memojiBubbleText.classList.add('is-entering');
+            void memojiBubbleText.offsetWidth;
+            memojiBubbleText.classList.remove('is-entering');
             if (nod) avatarCtrl?.nod?.();
-        }, 160);
+        }, 150);
     };
 
     const advanceBubble = () => {
@@ -224,20 +253,26 @@ function initIndex() {
         const spotifyHref = safeUrl(track.spotify_url)
             || `https://open.spotify.com/search/${encodeURIComponent(`${track.title} ${artist}`.trim())}`;
         memojiNpCard.innerHTML = `
-            <button type="button" class="memoji-np-close" aria-label="Close now playing card">&times;</button>
-            <a href="${escapeHtml(spotifyHref)}" target="_blank" rel="noopener noreferrer" class="memoji-np-cover-link" aria-label="${escapeHtml(`Open ${shownTitle}${artist ? ` by ${artist}` : ''} on Spotify`)}">
-                ${cover
-                    ? `<img src="${escapeHtml(cover)}" alt="" class="memoji-np-cover" width="216" height="216" decoding="async">`
-                    : `<span class="memoji-np-cover memoji-np-cover--empty" aria-hidden="true">♪</span>`}
-            </a>
-            <div class="memoji-np-meta">
-                <a href="${escapeHtml(spotifyHref)}" target="_blank" rel="noopener noreferrer" class="memoji-np-title">${escapeHtml(shownTitle)}</a>
-                ${artist ? `<span class="memoji-np-artist">${escapeHtml(artist)}</span>` : ''}
+            <div class="memoji-np-pill-ghost" aria-hidden="true">
+                <span class="memoji-bubble-caret">&gt;</span>
+                <span class="memoji-bubble-text">${escapeHtml(`Listening now · ${shownTitle}`)}</span>
             </div>
-            <a href="${LASTFM_PROFILE_URL}" target="_blank" rel="noopener noreferrer" class="memoji-np-lastfm">
-                <span>stalk on lastfm</span>
-                <span aria-hidden="true">↗</span>
-            </a>`;
+            <div class="memoji-np-inner">
+                <button type="button" class="memoji-np-close" aria-label="Close now playing card">&times;</button>
+                <a href="${escapeHtml(spotifyHref)}" target="_blank" rel="noopener noreferrer" class="memoji-np-cover-link" aria-label="${escapeHtml(`Open ${shownTitle}${artist ? ` by ${artist}` : ''} on Spotify`)}">
+                    ${cover
+                        ? `<img src="${escapeHtml(cover)}" alt="" class="memoji-np-cover" width="216" height="216" decoding="async">`
+                        : `<span class="memoji-np-cover memoji-np-cover--empty" aria-hidden="true">♪</span>`}
+                </a>
+                <div class="memoji-np-meta">
+                    <a href="${escapeHtml(spotifyHref)}" target="_blank" rel="noopener noreferrer" class="memoji-np-title">${escapeHtml(shownTitle)}</a>
+                    ${artist ? `<span class="memoji-np-artist">${escapeHtml(artist)}</span>` : ''}
+                </div>
+                <a href="${LASTFM_PROFILE_URL}" target="_blank" rel="noopener noreferrer" class="memoji-np-lastfm">
+                    <span>stalk on lastfm</span>
+                    <span aria-hidden="true">↗</span>
+                </a>
+            </div>`;
         memojiNpCard.querySelector('.memoji-np-close')?.addEventListener('click', (e) => {
             e.stopPropagation();
             closeNpCard();
@@ -245,24 +280,27 @@ function initIndex() {
     };
 
     const clearNpMorphAnims = () => {
-        if (npMorphAnim) {
-            try { npMorphAnim.cancel(); } catch {}
-            npMorphAnim = null;
+        npMorphToken++;
+        for (const a of npMorphAnims) {
+            try { a.cancel(); } catch {}
         }
-        memojiNpCard?.getAnimations?.().forEach(a => { try { a.cancel(); } catch {} });
+        npMorphAnims = [];
+        [memojiNpCard, memojiNpCard?.querySelector('.memoji-np-inner'), memojiNpCard?.querySelector('.memoji-np-pill-ghost')]
+            .forEach(el => el?.getAnimations?.().forEach(a => { try { a.cancel(); } catch {} }));
     };
 
     const closeNpCard = ({ instant = false } = {}) => {
         if (!npCardOpen || !memojiNpCard || !memojiBubble) return;
         npCardOpen = false;
         clearNpMorphAnims();
+        const token = npMorphToken;
         const reduced = instant || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const finish = () => {
+            memojiBubble.classList.remove('is-expanded-hidden');
+            memojiBubble.setAttribute('aria-expanded', 'false');
             memojiNpCard.hidden = true;
             memojiNpCard.classList.remove('is-open', 'is-morphing');
             clearNpMorphAnims();
-            memojiBubble.classList.remove('is-expanded-hidden');
-            memojiBubble.setAttribute('aria-expanded', 'false');
             const current = getStatusLines()[bubbleIndex];
             scheduleNextBubble(current?.duration || BUBBLE_DEFAULT_MS);
         };
@@ -272,32 +310,60 @@ function initIndex() {
         }
         const fromRect = memojiNpCard.getBoundingClientRect();
         const toRect = memojiBubble.getBoundingClientRect();
+        const cardCs = getComputedStyle(memojiNpCard);
+        const bubbleCs = getComputedStyle(memojiBubble);
+        const pillRadius = `${(toRect.height / 2).toFixed(1)}px`;
+        const inner = memojiNpCard.querySelector('.memoji-np-inner');
+        const ghost = memojiNpCard.querySelector('.memoji-np-pill-ghost');
+
         memojiNpCard.classList.add('is-morphing');
-        const anim = memojiNpCard.animate([
+        const shellAnim = memojiNpCard.animate([
             {
-                width: `${fromRect.width}px`,
-                height: `${fromRect.height}px`,
+                width: `${fromRect.width.toFixed(1)}px`,
+                height: `${fromRect.height.toFixed(1)}px`,
                 borderRadius: '22px',
-                opacity: 1
+                backgroundColor: cardCs.backgroundColor,
+                boxShadow: cardCs.boxShadow
             },
             {
-                width: `${toRect.width}px`,
-                height: `${toRect.height}px`,
-                borderRadius: '999px',
-                opacity: 0.25
+                width: `${toRect.width.toFixed(1)}px`,
+                height: `${toRect.height.toFixed(1)}px`,
+                borderRadius: pillRadius,
+                backgroundColor: bubbleCs.backgroundColor,
+                boxShadow: bubbleCs.boxShadow
             }
         ], {
-            duration: 240,
+            duration: 290,
             easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
             fill: 'forwards'
         });
-        npMorphAnim = anim;
-        anim.onfinish = () => {
-            if (npMorphAnim !== anim) return;
+
+        const anims = [shellAnim];
+        if (inner) {
+            anims.push(inner.animate([
+                { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+                { opacity: 0, transform: 'translate3d(0, 8px, 0) scale(0.96)' }
+            ], {
+                duration: 120,
+                easing: 'cubic-bezier(0.4, 0, 1, 1)',
+                fill: 'forwards'
+            }));
+        }
+        if (ghost) {
+            anims.push(ghost.animate([
+                { opacity: 0, transform: 'translate3d(0, -3px, 0)' },
+                { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+            ], {
+                duration: 150,
+                delay: 130,
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                fill: 'forwards'
+            }));
+        }
+        npMorphAnims = anims;
+        shellAnim.onfinish = () => {
+            if (token !== npMorphToken) return;
             finish();
-        };
-        anim.oncancel = () => {
-            if (npMorphAnim === anim) npMorphAnim = null;
         };
     };
 
@@ -306,49 +372,86 @@ function initIndex() {
         if (!track?.title || !memojiNpCard || !memojiBubble) return;
         if (npCardOpen) return;
         clearNpMorphAnims();
+        const token = npMorphToken;
         renderNpCardContent(track);
         if (npColorRgb) memojiNpCard.style.setProperty('--np-color-rgb', npColorRgb.join(', '));
 
         const fromRect = memojiBubble.getBoundingClientRect();
+        const bubbleCs = getComputedStyle(memojiBubble);
+        const pillRadius = `${(fromRect.height / 2).toFixed(1)}px`;
+
         npCardOpen = true;
         clearTimeout(bubbleTimer);
         memojiBubble.setAttribute('aria-expanded', 'true');
-        memojiBubble.classList.add('is-expanded-hidden');
         memojiNpCard.hidden = false;
         memojiNpCard.classList.add('is-open');
 
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (!reduced) {
-            const toRect = memojiNpCard.getBoundingClientRect();
-            memojiNpCard.classList.add('is-morphing');
-            const anim = memojiNpCard.animate([
-                {
-                    width: `${fromRect.width}px`,
-                    height: `${fromRect.height}px`,
-                    borderRadius: '999px',
-                    opacity: 0.7
-                },
-                {
-                    width: `${toRect.width}px`,
-                    height: `${toRect.height}px`,
-                    borderRadius: '22px',
-                    opacity: 1
-                }
-            ], {
-                duration: 360,
-                easing: 'cubic-bezier(0.22, 1.08, 0.36, 1)'
-            });
-            npMorphAnim = anim;
-            anim.onfinish = () => {
-                if (npMorphAnim !== anim) return;
-                npMorphAnim = null;
-                memojiNpCard.classList.remove('is-morphing');
-            };
-            anim.oncancel = () => {
-                if (npMorphAnim === anim) npMorphAnim = null;
-                memojiNpCard.classList.remove('is-morphing');
-            };
+        if (reduced) {
+            memojiBubble.classList.add('is-expanded-hidden');
+            avatarCtrl?.nod?.();
+            return;
         }
+
+        const toRect = memojiNpCard.getBoundingClientRect();
+        const cardCs = getComputedStyle(memojiNpCard);
+        const inner = memojiNpCard.querySelector('.memoji-np-inner');
+        const ghost = memojiNpCard.querySelector('.memoji-np-pill-ghost');
+        const dy = (fromRect.top - toRect.top).toFixed(1);
+
+        memojiBubble.classList.add('is-expanded-hidden');
+        memojiNpCard.classList.add('is-morphing');
+
+        const shellAnim = memojiNpCard.animate([
+            {
+                transform: `translate3d(0, ${dy}px, 0)`,
+                width: `${fromRect.width.toFixed(1)}px`,
+                height: `${fromRect.height.toFixed(1)}px`,
+                borderRadius: pillRadius,
+                backgroundColor: bubbleCs.backgroundColor,
+                boxShadow: bubbleCs.boxShadow
+            },
+            {
+                transform: 'translate3d(0, 0, 0)',
+                width: `${toRect.width.toFixed(1)}px`,
+                height: `${toRect.height.toFixed(1)}px`,
+                borderRadius: '22px',
+                backgroundColor: cardCs.backgroundColor,
+                boxShadow: cardCs.boxShadow
+            }
+        ], {
+            duration: 360,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)'
+        });
+
+        const anims = [shellAnim];
+        if (ghost) {
+            anims.push(ghost.animate([
+                { opacity: 1, transform: 'translate3d(0, 0, 0)' },
+                { opacity: 0, transform: 'translate3d(0, -4px, 0)' }
+            ], {
+                duration: 130,
+                easing: 'cubic-bezier(0.4, 0, 1, 1)',
+                fill: 'both'
+            }));
+        }
+        if (inner) {
+            anims.push(inner.animate([
+                { opacity: 0, transform: 'translate3d(0, 8px, 0) scale(0.96)' },
+                { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' }
+            ], {
+                duration: 260,
+                delay: 85,
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                fill: 'both'
+            }));
+        }
+        npMorphAnims = anims;
+        shellAnim.onfinish = () => {
+            if (token !== npMorphToken) return;
+            clearNpMorphAnims();
+            memojiNpCard.classList.remove('is-morphing');
+        };
         avatarCtrl?.nod?.();
     };
 
@@ -415,12 +518,19 @@ function initIndex() {
             .then(({ watchNowPlaying, extractDominantColor }) => {
                 nowPlayingCleanup = watchNowPlaying((state) => {
                     if (state.playing && state.track) {
-                        statusContext.nowPlaying = state.track;
+                        const track = state.track;
+                        statusContext.nowPlaying = track;
                         paletteMod?.setMemojiLiveContext(statusContext);
-                        resolveNpColor(state.track.cover_url, extractDominantColor);
-                        if (npCardOpen) renderNpCardContent(state.track);
-                        bubbleIndex = 0;
-                        showBubbleLine(getStatusLines()[0], { nod: !npCardOpen });
+                        if (npCardOpen) renderNpCardContent(track);
+                        const colorTask = resolveNpColor(track.cover_url, extractDominantColor);
+                        Promise.race([
+                            colorTask,
+                            new Promise(resolve => setTimeout(resolve, 400))
+                        ]).then(() => {
+                            if (statusContext.nowPlaying !== track) return;
+                            bubbleIndex = 0;
+                            showBubbleLine(getStatusLines()[0], { nod: !npCardOpen });
+                        });
                     } else if (statusContext.nowPlaying) {
                         statusContext.nowPlaying = null;
                         paletteMod?.setMemojiLiveContext(statusContext);

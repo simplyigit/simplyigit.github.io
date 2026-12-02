@@ -684,6 +684,19 @@ def test_now_playing_home_memoji_and_palette(new_page, base_url, viewport):
     cover_w = page.eval_on_selector("#memoji-np-card .memoji-np-cover", "img => img.complete ? img.naturalWidth : 0")
     assert cover_w > 0
 
+    # Close via the X button, then click the bubble again to ensure repeated open/close morphs cleanly
+    card.locator(".memoji-np-close").click()
+    card.wait_for(state="hidden", timeout=3000)
+
+    page.locator("#memoji-bubble").click()
+    card.wait_for(state="visible", timeout=3000)
+    page.wait_for_timeout(450)
+    reopened_box = card.bounding_box()
+    reopened_opacity = page.eval_on_selector("#memoji-np-card", "el => parseFloat(getComputedStyle(el).opacity)")
+    assert abs((reopened_box["width"] / reopened_box["height"]) - 0.75) < 0.04, f"reopened card wrong ratio: {reopened_box}"
+    assert reopened_box["height"] >= 280, f"reopened card stayed collapsed: {reopened_box}"
+    assert reopened_opacity == 1.0, f"reopened card opacity stuck at {reopened_opacity}"
+
     page.keyboard.press("Escape")
     card.wait_for(state="hidden", timeout=3000)
 

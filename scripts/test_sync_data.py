@@ -403,41 +403,138 @@ def test_artist_song_includes_preview_url_when_present():
     assert song["spotify_url"] == "https://open.spotify.com/track/1"
 
 
-def test_fetch_lastfm_top_retries_transient_500_and_succeeds(monkeypatch):
-    calls = []
+def test_fetch_spotify_recently_played_retries_transient_500_and_redacts_token(monkeypatch):
     responses = [
         type("R", (), {"status_code": 500, "json": lambda self: (_ for _ in ()).throw(ValueError("html"))})(),
-        type("R", (), {"status_code": 200, "json": lambda self: {"toptracks": {"track": [{"name": "Song A"}]}}})(),
-        type("R", (), {"status_code": 200, "json": lambda self: {"topartists": {"artist": [{"name": "Artist A"}]}}})(),
+        type("R", (), {"status_code": 200, "json": lambda self: {"items": [{"played_at": "2026-12-03T06:00:00Z", "track": {"id": "t1", "name": "Song A", "artists": [{"name": "Artist A"}]}}]}})(),
     ]
+    seen_headers = []
 
     def fake_get(url, params=None, headers=None, timeout=None):
-        calls.append(params["method"])
+        seen_headers.append(headers)
         return responses.pop(0)
 
     monkeypatch.setattr(sync_data.requests, "get", fake_get)
     monkeypatch.setattr(sync_data.time, "sleep", lambda _s: None)
 
-    tracks, artists = sync_data.fetch_lastfm_top("super-secret-lfm-key", "simplyigit")
-    assert calls == ["user.getTopTracks", "user.getTopTracks", "user.getTopArtists"]
-    assert tracks == [{"name": "Song A"}]
-    assert artists == [{"name": "Artist A"}]
+    items = sync_data.fetch_spotify_recently_played("secret-bearer-token")
+    assert len(items) == 1
+    assert items[0]["track"]["id"] == "t1"
+    assert len(seen_headers) == 2
+
+    # Permanent error must never leak the bearer token
+    monkeypatch.setattr(sync_data.requests, "get", lambda *a, **kw: type("R", (), {"status_code": 403})())
+    with pytest.raises(RuntimeError) as exc_info:
+        sync_data.fetch_spotify_recently_played("secret-bearer-token")
+    assert "403" in str(exc_info.value)
+    assert "secret-bearer-token" not in str(exc_info.value)
 
 
-def test_fetch_lastfm_top_error_redacts_api_key(monkeypatch):
-    def fake_get(url, params=None, headers=None, timeout=None):
-        return type("R", (), {"status_code": 500})()
+def test_spotify_history_parse_merge_dedupe_and_charts(tmp_path):
+    import json
+    import spotify_history as sh
+
+    # 1. Extended Streaming History parsing (skips <30s for qualified charts, keeps all for SQLite)
+    export_dir = tmp_path / "export"
+    export_dir.mkdir()
+    now = 1_796_250_000  # Dec 2026
+    (export_dir / "Streaming_History_Audio_2026.json").write_text(json.dumps([
+        {
+            "ts": "2026-12-01T10:00:00Z",
+            "ms_played": 180_000,
+            "master_metadata_track_name": "White Teeth",
+            "master_metadata_album_artist_name": "Ryan Beatty",
+            "master_metadata_album_album_name": "Calico",
+            "spotify_track_uri": "spotify:track:3Gqagi4hGvcHyoWznBi4q3",
+            "skipped": False,
+        },
+        {
+            "ts": "2026-12-01T10:05:00Z",
+            "ms_played": 4_000,  # quick skip (<30s)
+            "master_metadata_track_name": "Skipped Track",
+            "master_metadata_album_artist_name": "Nobody",
+            "spotify_track_uri": "spotify:track:skip123",
+            "skipped": True,
+        },
+    ]), encoding="utf-8")
+
+    archive_rows, qualified = sh.parse_extended_history_dir(str(export_dir))
+    assert len(archive_rows) == 2
+    assert len(qualified) == 1
+    assert qualified[0][1:] == ["3Gqagi4hGvcHyoWznBi4q3", "White Teeth", "Ryan Beatty"]
+
+    # 2. SQLite archive upsert is idempotent
+    db_path = str(tmp_path / "history.db")
+    assert sh.upsert_sqlite_plays(db_path, archive_rows) == 2
+    assert sh.upsert_sqlite_plays(db_path, archive_rows) == 0
+
+    # 3. Recently-played parsing + fuzzy +-10s dedupe + >35d pruning + rolling 30d charts
+    t_base = now - 3600
+    old_pruned = [now - 40 * 86400, "old1", "Ancient", "Old Artist"]
+    outside_30d = [now - 32 * 86400, "mid1", "MonthOld", "Ryan Beatty"]
+    existing = [
+        old_pruned,
+        outside_30d,
+        [t_base - 600, "id_wt_1", "White Teeth", "Ryan Beatty"],
+        [t_base - 300, "id_wt_2", "white teeth", "ryan beatty"],  # album vs single edition merges!
+        [t_base - 200, "id_v", "Vincent", "Don McLean"],
+    ]
+    new_plays = [
+        [t_base - 297, "id_wt_2", "White Teeth", "Ryan Beatty"],  # 3s away from existing -> deduped!
+        [t_base, "id_rb_2", "Bruises Off the Peach", "Ryan Beatty"],
+        [t_base + 60, "id_wt_1", "White Teeth", "Ryan Beatty"],
+    ]
+    merged, added, pruned = sh.merge_rolling_plays(existing, new_plays, now_ts=now, retention_days=35)
+    assert pruned == 1
+    assert added == 2
+    assert len(merged) == 6  # outside_30d kept in 35d log, old_pruned dropped
+
+    top_tracks, top_artists, top_artist_track = sh.compute_monthly_charts(merged, now_ts=now, window_days=30, top_n=5)
+    assert top_tracks[0]["name"] == "White Teeth"
+    assert top_tracks[0]["playcount"] == "3"
+    assert top_artists[0]["name"] == "Ryan Beatty"
+    assert top_artists[0]["playcount"] == "4"  # outside_30d excluded from 30d chart!
+    assert top_artists[0]["sample_track_id"] == "id_wt_1"
+    assert top_artist_track["name"] == "White Teeth"
+    assert top_artist_track["playcount"] == "3"
+
+
+def test_fetch_spotify_tracks_and_artists_by_ids(monkeypatch):
+    def fake_get(url, headers=None, params=None, timeout=None):
+        if "/v1/tracks" in url:
+            return type("R", (), {
+                "status_code": 200,
+                "json": lambda self: {
+                    "tracks": [{
+                        "id": "t1",
+                        "external_urls": {"spotify": "https://open.spotify.com/track/t1"},
+                        "album": {"images": [{"url": "https://i.scdn.co/640"}, {"url": "https://i.scdn.co/300"}]},
+                        "artists": [{"id": "a1", "name": "Ryan Beatty"}],
+                    }]
+                },
+            })()
+        if "/v1/artists" in url:
+            return type("R", (), {
+                "status_code": 200,
+                "json": lambda self: {
+                    "artists": [{
+                        "id": "a1",
+                        "external_urls": {"spotify": "https://open.spotify.com/artist/a1"},
+                        "images": [{"url": "https://i.scdn.co/artist640"}],
+                    }]
+                },
+            })()
+        raise AssertionError(f"Unexpected URL: {url}")
 
     monkeypatch.setattr(sync_data.requests, "get", fake_get)
-    monkeypatch.setattr(sync_data.time, "sleep", lambda _s: None)
+    tracks = sync_data.fetch_spotify_tracks_by_ids("tok", ["t1"])
+    assert tracks["t1"]["cover_url"] == "https://i.scdn.co/640"
+    assert tracks["t1"]["cover_url_small"] == "https://i.scdn.co/300"
+    assert tracks["t1"]["artist_ids"] == {"ryan beatty": "a1"}
 
-    with pytest.raises(RuntimeError) as exc_info:
-        sync_data.fetch_lastfm_top("super-secret-lfm-key", "simplyigit")
-
-    msg = str(exc_info.value)
-    assert "500" in msg
-    assert "user.getTopTracks" in msg
-    assert "super-secret-lfm-key" not in msg
+    artists = sync_data.fetch_spotify_artists_by_ids("tok", ["a1"])
+    assert artists["a1"]["cover_url"] == "https://i.scdn.co/artist640"
+    assert artists["a1"]["spotify_url"] == "https://open.spotify.com/artist/a1"
 
 
 # --- Shared Spotify token cache & CAS writeback ---

@@ -322,14 +322,6 @@ footer p {
     display: none;
 }
 
-.footer-sync-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #34d399;
-    box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
-}
-
 /* Animations */
 .reveal {
     opacity: 0;

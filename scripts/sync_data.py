@@ -16,6 +16,18 @@ import urllib.request
 import urllib.parse
 import html
 
+from spotify_history import (
+    DEFAULT_HISTORY_DB,
+    LOG_RETENTION_DAYS,
+    PLAY_LOG_KEY,
+    build_play_log_payload,
+    compute_monthly_charts,
+    extract_plays_from_row,
+    merge_rolling_plays,
+    parse_recently_played_items,
+    upsert_sqlite_plays,
+)
+
 
 # --- HELPERS: SUPABASE ---
 
@@ -477,45 +489,122 @@ def get_spotify_access_token(url, key, client_id, client_secret):
     return new_access
 
 
-def fetch_lastfm_top(lfm_key, lfm_user, retry_delays=(2, 5)):
-    """This month's top 200 tracks and top 5 artists from Last.fm, most played first.
-    The deeper track list (one request) also yields each top artist's most played song of the month.
-    Retries transient 5xx/429/network errors and never leaks api_key in exception messages."""
-    lfm_base = "https://ws.audioscrobbler.com/2.0/"
-    lfm_headers = {"User-Agent": f"simplyigit-api/1.0 ({lfm_user})"}
-    lfm_params = {"api_key": lfm_key, "user": lfm_user, "format": "json", "period": "1month", "limit": 5}
-
-    def lfm_get(method, **params):
-        attempts = len(retry_delays) + 1
-        last_err = None
-        for attempt in range(attempts):
-            try:
-                res = requests.get(lfm_base, params={**lfm_params, "method": method, **params}, headers=lfm_headers, timeout=10)
-            except requests.RequestException as exc:
-                last_err = f"Last.fm {method} request failed ({type(exc).__name__})"
+def fetch_spotify_recently_played(access_token, limit=50, retry_delays=(2, 5)):
+    """Fetches up to `limit` (max 50) recently played tracks directly from Spotify Web API.
+    Retries transient 5xx/429/network errors and never leaks bearer tokens in error messages."""
+    headers = {"Authorization": f"Bearer {access_token}"}
+    params = {"limit": max(1, min(50, int(limit)))}
+    attempts = len(retry_delays) + 1
+    last_err = None
+    for attempt in range(attempts):
+        try:
+            res = requests.get(
+                "https://api.spotify.com/v1/me/player/recently-played",
+                headers=headers,
+                params=params,
+                timeout=10,
+            )
+        except requests.RequestException as exc:
+            last_err = f"Spotify recently-played request failed ({type(exc).__name__})"
+        else:
+            if res.status_code == 200:
+                try:
+                    return res.json().get("items") or []
+                except ValueError:
+                    last_err = "Spotify recently-played returned invalid JSON"
+            elif res.status_code >= 500 or res.status_code == 429:
+                last_err = f"Spotify recently-played returned HTTP {res.status_code}"
             else:
-                if res.status_code == 200:
-                    try:
-                        return res.json()
-                    except ValueError:
-                        last_err = f"Last.fm {method} returned invalid JSON"
-                elif res.status_code >= 500 or res.status_code == 429:
-                    last_err = f"Last.fm {method} returned HTTP {res.status_code}"
-                else:
-                    raise RuntimeError(f"Last.fm {method} returned HTTP {res.status_code}")
+                raise RuntimeError(f"Spotify recently-played returned HTTP {res.status_code}")
 
-            if attempt < len(retry_delays):
-                time.sleep(retry_delays[attempt])
+        if attempt < len(retry_delays):
+            time.sleep(retry_delays[attempt])
 
-        raise RuntimeError(last_err or f"Last.fm {method} failed")
+    raise RuntimeError(last_err or "Spotify recently-played failed")
 
-    tracks = lfm_get("user.getTopTracks", limit=200).get("toptracks", {}).get("track", [])
-    artists = lfm_get("user.getTopArtists").get("topartists", {}).get("artist", [])
-    return tracks, artists
+
+def _extract_images(imgs):
+    if not isinstance(imgs, list) or not imgs:
+        return None, None
+    large = imgs[0].get("url") if isinstance(imgs[0], dict) else None
+    small = imgs[1].get("url") if len(imgs) > 1 and isinstance(imgs[1], dict) else large
+    return large, small
+
+
+def fetch_spotify_tracks_by_ids(access_token, track_ids):
+    """Batch-resolves Spotify track metadata by ID via GET /v1/tracks?ids=..."""
+    unique_ids = list(dict.fromkeys(tid for tid in track_ids if tid))
+    if not unique_ids:
+        return {}
+    headers = {"Authorization": f"Bearer {access_token}"}
+    resolved = {}
+    for start in range(0, len(unique_ids), 50):
+        chunk = unique_ids[start:start + 50]
+        try:
+            res = requests.get(
+                "https://api.spotify.com/v1/tracks",
+                headers=headers,
+                params={"ids": ",".join(chunk)},
+                timeout=10,
+            )
+            if res.status_code != 200:
+                continue
+            for item in res.json().get("tracks") or []:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                cover_url, cover_small = _extract_images((item.get("album") or {}).get("images"))
+                artist_ids = {
+                    (a.get("name") or "").casefold(): a.get("id")
+                    for a in (item.get("artists") or [])
+                    if isinstance(a, dict) and a.get("name") and a.get("id")
+                }
+                resolved[item["id"]] = {
+                    "spotify_url": (item.get("external_urls") or {}).get("spotify"),
+                    "cover_url": cover_url,
+                    "cover_url_small": cover_small,
+                    "spotify_id": item["id"],
+                    "artist_ids": artist_ids,
+                }
+        except Exception as e:
+            print(f"fetch_spotify_tracks_by_ids error: {type(e).__name__}")
+    return resolved
+
+
+def fetch_spotify_artists_by_ids(access_token, artist_ids):
+    """Batch-resolves Spotify artist portraits & URLs by ID via GET /v1/artists?ids=..."""
+    unique_ids = list(dict.fromkeys(aid for aid in artist_ids if aid))
+    if not unique_ids:
+        return {}
+    headers = {"Authorization": f"Bearer {access_token}"}
+    resolved = {}
+    for start in range(0, len(unique_ids), 50):
+        chunk = unique_ids[start:start + 50]
+        try:
+            res = requests.get(
+                "https://api.spotify.com/v1/artists",
+                headers=headers,
+                params={"ids": ",".join(chunk)},
+                timeout=10,
+            )
+            if res.status_code != 200:
+                continue
+            for item in res.json().get("artists") or []:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                cover_url, cover_small = _extract_images(item.get("images"))
+                resolved[item["id"]] = {
+                    "spotify_url": (item.get("external_urls") or {}).get("spotify"),
+                    "cover_url": cover_url,
+                    "cover_url_small": cover_small,
+                    "spotify_id": item["id"],
+                }
+        except Exception as e:
+            print(f"fetch_spotify_artists_by_ids error: {type(e).__name__}")
+    return resolved
 
 
 def spotify_search(access_token, item_name, artist_name, search_type):
-    """Spotify link, cover and ID for a Last.fm track or artist, or None if there's no sure match."""
+    """Spotify link, cover and ID fallback when a track or artist ID isn't directly available."""
     s_headers = {"Authorization": f"Bearer {access_token}"}
     target = (artist_name if artist_name else item_name).lower().strip()
 
@@ -561,11 +650,11 @@ def spotify_search(access_token, item_name, artist_name, search_type):
     return None
 
 
-def artist_song(lfm_track, t_info, preview_url=None):
-    """The top artist's most played song of the month, with its Spotify search result `t_info`."""
+def artist_song(track_entry, t_info, preview_url=None):
+    """The top artist's most played song of the month, with its Spotify metadata `t_info`."""
     song = {
-        "title": lfm_track['name'],
-        "playcount": lfm_track['playcount'],
+        "title": track_entry['name'],
+        "playcount": track_entry['playcount'],
         "cover_url": t_info['cover_url'] if t_info else None,
         "cover_url_small": t_info.get('cover_url_small') if t_info else None,
         "spotify_url": t_info['spotify_url'] if t_info else None
@@ -576,26 +665,78 @@ def artist_song(lfm_track, t_info, preview_url=None):
 
 
 def fetch_spotify_data(url, key):
-    """Top tracks and artists of the month. Raises on missing credentials or a failed sign-in or
-    Last.fm request (Last.fm often answers 5xx with an HTML page); that fails this section only."""
-    client_id = os.environ.get('CLIENT_ID')
-    client_secret = os.environ.get('CLIENT_SECRET')
-    lfm_key = os.environ.get('LASTFM_API_KEY')
-    lfm_user = os.environ.get('LASTFM_USER')
+    """Rolling 30-day top tracks and artists computed directly from Spotify listening history.
 
-    if not all([client_id, client_secret, lfm_key, lfm_user]):
-        raise RuntimeError("Missing Spotify or Last.fm credentials")
+    Ingests new plays from `/v1/me/player/recently-played` into Supabase `spotify_play_log`
+    (35-day rolling window) and optionally appends to the local SQLite lifetime archive on
+    yigit-server. Zero Last.fm dependency.
+    """
+    client_id = (os.environ.get('CLIENT_ID') or os.environ.get('SPOTIFY_CLIENT_ID') or '').strip()
+    client_secret = (os.environ.get('CLIENT_SECRET') or os.environ.get('SPOTIFY_CLIENT_SECRET') or '').strip()
+
+    if not all([client_id, client_secret]):
+        raise RuntimeError("Missing Spotify credentials (CLIENT_ID / CLIENT_SECRET)")
 
     access_token = get_spotify_access_token(url, key, client_id, client_secret)
-    raw_lfm_tracks_all, raw_lfm_artists = fetch_lastfm_top(lfm_key, lfm_user)
-    raw_lfm_tracks = raw_lfm_tracks_all[:5]
 
-    # Check existing DB for the top track's curated snippets to avoid unnecessary API calls
+    # 1. Read rolling play log from Supabase and merge fresh plays from Spotify recently-played
+    existing_log_row = read_row(url, key, PLAY_LOG_KEY)
+    existing_plays = extract_plays_from_row(existing_log_row)
+
+    recent_items = fetch_spotify_recently_played(access_token, limit=50)
+    recent_archive_rows, recent_compact = parse_recently_played_items(recent_items)
+    now_ts = time.time()
+    merged_plays, added_count, pruned_count = merge_rolling_plays(
+        existing_plays, recent_compact, now_ts=now_ts, retention_days=LOG_RETENTION_DAYS
+    )
+    print(f"Spotify play log: {len(merged_plays)} plays in {LOG_RETENTION_DAYS}d window (+{added_count} new, -{pruned_count} pruned)")
+
+    if added_count > 0 or pruned_count > 0 or existing_log_row is None:
+        if not upsert_row(url, key, PLAY_LOG_KEY, build_play_log_payload(merged_plays)):
+            report_problem("spotify", f"failed to save {PLAY_LOG_KEY} to Supabase")
+
+    # Best-effort append to lifetime SQLite archive on yigit-server when present
+    history_db = (os.environ.get("SPOTIFY_HISTORY_DB") or "").strip()
+    if not history_db and os.path.exists(DEFAULT_HISTORY_DB):
+        history_db = DEFAULT_HISTORY_DB
+    if history_db and recent_archive_rows:
+        try:
+            inserted = upsert_sqlite_plays(history_db, recent_archive_rows)
+            if inserted:
+                print(f"Appended +{inserted} play(s) to lifetime SQLite archive ({history_db})")
+        except Exception as e:
+            print(f"Warning: failed to append to SQLite archive {history_db}: {e}")
+
+    # 2. Compute exact rolling 30-day charts
+    raw_tracks, raw_artists, top_artist_hit = compute_monthly_charts(merged_plays, now_ts=now_ts, top_n=5)
+    if not raw_tracks:
+        raise RuntimeError("No qualified Spotify plays in the last 30 days (seed spotify_play_log first)")
+
+    # 3. Batch-resolve track & artist metadata directly by Spotify ID (1-2 fast calls)
+    track_ids_needed = [t["spotify_id"] for t in raw_tracks if t.get("spotify_id")]
+    if top_artist_hit and top_artist_hit.get("spotify_id"):
+        track_ids_needed.append(top_artist_hit["spotify_id"])
+    for a in raw_artists:
+        if a.get("sample_track_id"):
+            track_ids_needed.append(a["sample_track_id"])
+
+    tracks_by_id = fetch_spotify_tracks_by_ids(access_token, track_ids_needed)
+
+    artist_id_by_name = {}
+    for info in tracks_by_id.values():
+        for name_cf, aid in (info.get("artist_ids") or {}).items():
+            artist_id_by_name.setdefault(name_cf, aid)
+
+    artists_by_id = fetch_spotify_artists_by_ids(
+        access_token,
+        [artist_id_by_name.get(a["name"].casefold()) for a in raw_artists],
+    )
+
+    # Check existing DB for the top track's curated snippets & stored previews
     existing_spotify = read_row(url, key, "spotify")
     existing_tracks = (existing_spotify.get("top_tracks_last_month") or []) if isinstance(existing_spotify, dict) else []
     existing_top_track = (existing_tracks[0].get("title"), existing_tracks[0].get("artist")) if existing_tracks else None
     existing_ai_lyrics = existing_tracks[0].get("ai_lyrics") if existing_tracks else None
-    # Stored previews, kept when a lookup fails so a play button doesn't come and go
     existing_previews = {
         (t.get("title"), t.get("artist")): t["preview_url"]
         for t in existing_tracks if isinstance(t, dict) and t.get("preview_url")
@@ -604,64 +745,83 @@ def fetch_spotify_data(url, key):
     final_tracks = []
     final_artists = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=15) as executor:
-        track_futures = {executor.submit(spotify_search, access_token, t['name'], t['artist']['name'], "track"): t for t in raw_lfm_tracks}
-        track_search_by_key = {(t['name'].casefold(), t['artist']['name'].casefold()): fut for fut, t in track_futures.items()}
+        # Only fall back to spotify_search for tracks/artists not resolved by direct ID lookup
+        track_futures = {}
+        for t in raw_tracks:
+            resolved = tracks_by_id.get(t.get("spotify_id"))
+            if resolved:
+                f = concurrent.futures.Future()
+                f.set_result(resolved)
+                track_futures[f] = t
+            else:
+                track_futures[executor.submit(spotify_search, access_token, t['name'], t['artist'], "track")] = t
+
+        track_search_by_key = {(t['name'].casefold(), t['artist'].casefold()): fut for fut, t in track_futures.items()}
         preview_futures = {
-            (t['name'], t['artist']['name']): executor.submit(fetch_preview_url, t['name'], t['artist']['name'])
-            for t in raw_lfm_tracks
+            (t['name'], t['artist']): executor.submit(fetch_preview_url, t['name'], t['artist'])
+            for t in raw_tracks
         }
 
-        # The #1 artist's most played song this month (the list is ranked); reuse the top-5 search/preview if it's there
         top_artist_song = None
-        if raw_lfm_artists:
-            top_name = raw_lfm_artists[0]['name'].casefold()
-            hit = next((t for t in raw_lfm_tracks_all if t['artist']['name'].casefold() == top_name), None)
-            if hit:
-                song_key = (hit['name'].casefold(), hit['artist']['name'].casefold())
-                if song_key not in track_search_by_key:
-                    track_search_by_key[song_key] = executor.submit(spotify_search, access_token, hit['name'], hit['artist']['name'], "track")
-                hit_id = (hit['name'], hit['artist']['name'])
-                if hit_id not in preview_futures:
-                    preview_futures[hit_id] = executor.submit(fetch_preview_url, hit['name'], hit['artist']['name'])
-                top_artist_song = (hit, track_search_by_key[song_key], preview_futures[hit_id])
-        artist_futures = {executor.submit(spotify_search, access_token, a['name'], None, "artist"): a for a in raw_lfm_artists}
+        if raw_artists and top_artist_hit:
+            song_key = (top_artist_hit['name'].casefold(), top_artist_hit['artist'].casefold())
+            if song_key not in track_search_by_key:
+                resolved = tracks_by_id.get(top_artist_hit.get("spotify_id"))
+                if resolved:
+                    f = concurrent.futures.Future()
+                    f.set_result(resolved)
+                    track_search_by_key[song_key] = f
+                else:
+                    track_search_by_key[song_key] = executor.submit(
+                        spotify_search, access_token, top_artist_hit['name'], top_artist_hit['artist'], "track"
+                    )
+            hit_id = (top_artist_hit['name'], top_artist_hit['artist'])
+            if hit_id not in preview_futures:
+                preview_futures[hit_id] = executor.submit(fetch_preview_url, top_artist_hit['name'], top_artist_hit['artist'])
+            top_artist_song = (top_artist_hit, track_search_by_key[song_key], preview_futures[hit_id])
+
+        artist_futures = {}
+        for a in raw_artists:
+            aid = artist_id_by_name.get(a["name"].casefold())
+            resolved = artists_by_id.get(aid) if aid else None
+            if resolved:
+                f = concurrent.futures.Future()
+                f.set_result(resolved)
+                artist_futures[f] = a
+            else:
+                artist_futures[executor.submit(spotify_search, access_token, a['name'], None, "artist")] = a
+
         artist_banners = load_artist_banners()
 
-        # Start lyric fetching for #1 track early via Lyrica (only if it changed or missing)
+        # Start lyric fetching for #1 track early (only if it changed or missing)
         lyric_future = None
-        if raw_lfm_tracks:
-            top_t = raw_lfm_tracks[0]
-            if existing_top_track == (top_t['name'], top_t['artist']['name']) and existing_ai_lyrics:
+        if raw_tracks:
+            top_t = raw_tracks[0]
+            if existing_top_track == (top_t['name'], top_t['artist']) and existing_ai_lyrics:
                 print(f"Top track '{top_t['name']}' hasn't changed. Using cached lyric snippets.")
             else:
-                lyric_future = executor.submit(get_lyrics, top_t['name'], top_t['artist']['name'])
+                lyric_future = executor.submit(get_lyrics, top_t['name'], top_t['artist'])
 
-        # Pre-fetch colors in parallel after we get the URLs
         color_futures = {}
 
         for fut, t in track_futures.items():
             s_info = fut.result()
-            cover_url = s_info['cover_url'] if s_info else t.get('image', [{}])[-1].get('#text')
+            cover_url = s_info['cover_url'] if s_info else None
             final_tracks.append({
                 "title": t['name'],
-                "artist": t['artist']['name'],
+                "artist": t['artist'],
                 "playcount": t['playcount'],
                 "spotify_url": s_info['spotify_url'] if s_info else None,
                 "cover_url": cover_url,
                 "cover_url_small": (s_info.get('cover_url_small') if s_info else None) or cover_url,
-                "spotify_id": s_info['spotify_id'] if s_info else None
+                "spotify_id": (s_info['spotify_id'] if s_info else None) or t.get('spotify_id')
             })
             if cover_url and cover_url not in color_futures:
                 color_futures[cover_url] = executor.submit(get_prominent_color, cover_url)
 
         for fut, a in artist_futures.items():
             s_info = fut.result()
-            raw_lfm_img = a.get('image', [{}])[-1].get('#text')
-            # Do not accept Last.fm generic placeholder star image
-            if raw_lfm_img and "2a96cbd8b46e442fc41c2b86b821562f" in raw_lfm_img:
-                raw_lfm_img = None
-
-            image_url = (s_info.get('cover_url') if s_info else None) or raw_lfm_img
+            image_url = s_info.get('cover_url') if s_info else None
             final_artists.append({
                 "name": a['name'],
                 "playcount": a['playcount'],
@@ -675,7 +835,7 @@ def fetch_spotify_data(url, key):
 
         if final_artists and top_artist_song:
             hit, search_future, preview_future = top_artist_song
-            hit_id = (hit['name'], hit['artist']['name'])
+            hit_id = (hit['name'], hit['artist'])
             hit_preview = preview_future.result() or existing_previews.get(hit_id)
             final_artists[0]["top_track"] = artist_song(hit, search_future.result(), preview_url=hit_preview)
 
@@ -691,7 +851,7 @@ def fetch_spotify_data(url, key):
             if artist['image_url'] in color_futures:
                 artist['prominent_color'] = color_futures[artist['image_url']].result()
 
-        # 6. Process AI Lyrics
+        # Process AI Lyrics for #1 track
         if final_tracks:
             print("Processing AI Lyrics for #1 track...")
             top_track = final_tracks[0]

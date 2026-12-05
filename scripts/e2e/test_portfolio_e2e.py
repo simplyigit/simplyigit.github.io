@@ -448,6 +448,193 @@ def test_favorites_are_a_static_grid_under_reduced_motion(new_page, base_url):
     assert_clean(page, errors)
 
 
+def test_filmstrip_projector_gate_hover_and_keyboard_focus(new_page, base_url):
+    page, errors = new_page("1440x900")
+    open_page(page, base_url, "/library/cinema")
+
+    a = marquee_x(page)
+    page.wait_for_timeout(350)
+    assert marquee_x(page) != a, "the favourites marquee isn't moving"
+
+    filters = page.evaluate(
+        "() => [...document.querySelectorAll('#movies-favorites-container .filmstrip-card img')].map(i => getComputedStyle(i).filter)"
+    )
+    assert filters and all(f == "none" for f in filters), f"unexpected img filter: {filters}"
+
+    # Pick a visible card inside the container that has an adjacent visible sibling
+    pair = page.evaluate("""() => {
+        const cont = document.querySelector('.animated-filmstrip-container').getBoundingClientRect();
+        const cards = [...document.querySelectorAll('#movies-favorites-container .filmstrip-card')];
+        for (let i = 0; i < cards.length - 1; i++) {
+            const r1 = cards[i].getBoundingClientRect();
+            const r2 = cards[i + 1].getBoundingClientRect();
+            if (r1.left >= cont.left + 40 && r1.right <= cont.right - 20 && r2.left < cont.right - 40) {
+                return {
+                    idx1: i,
+                    idx2: i + 1,
+                    x1: r1.left + r1.width * 0.55,
+                    y1: r1.top + r1.height * 0.45,
+                };
+            }
+        }
+        return null;
+    }""")
+    assert pair is not None, "could not find two adjacent visible filmstrip cards"
+
+    # Hover first card -> magnetic braking stops marquee within < 600ms
+    page.mouse.move(pair["x1"], pair["y1"])
+    page.wait_for_timeout(550)
+    held = marquee_x(page)
+    page.wait_for_timeout(300)
+    assert abs(marquee_x(page) - held) < 0.5, "the marquee failed to halt within 600ms on hover"
+
+    # Measure settled hover geometry, opacity, sibling dimming, and sprocket clearance
+    state = page.evaluate("""([idx1, idx2]) => {
+        const track = document.getElementById('movies-favorites-container').getBoundingClientRect();
+        const cards = document.querySelectorAll('#movies-favorites-container .filmstrip-card');
+        const c1 = cards[idx1];
+        const c2 = cards[idx2];
+        const inner1 = c1.querySelector('.filmstrip-card-inner').getBoundingClientRect();
+        const r2 = c2.getBoundingClientRect();
+        return {
+            titleOpacity: parseFloat(getComputedStyle(c1.querySelector('.overlay-title')).opacity),
+            cueOpacity: parseFloat(getComputedStyle(c1.querySelector('.filmstrip-cue')).opacity),
+            codeOpacity: parseFloat(getComputedStyle(c1.querySelector('.filmstrip-frame-code')).opacity),
+            siblingOpacity: parseFloat(getComputedStyle(c2).opacity),
+            innerTop: inner1.top,
+            innerBottom: inner1.bottom,
+            trackTop: track.top,
+            trackBottom: track.bottom,
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+            x2: r2.left + r2.width * 0.5,
+            y2: r2.top + r2.height * 0.5,
+        };
+    }""", [pair["idx1"], pair["idx2"]])
+
+    assert state["titleOpacity"] >= 0.99, f"title not revealed: {state['titleOpacity']}"
+    assert state["cueOpacity"] >= 0.99, f"cue not revealed: {state['cueOpacity']}"
+    assert state["codeOpacity"] >= 0.99, f"frame code not revealed: {state['codeOpacity']}"
+    assert state["siblingOpacity"] < 0.7, f"sibling not dimmed: {state['siblingOpacity']}"
+    assert state["innerTop"] >= state["trackTop"] + 18, (
+        f"hovered card overlaps top sprockets: innerTop={state['innerTop']}, trackTop={state['trackTop']}"
+    )
+    assert state["innerBottom"] <= state["trackBottom"] - 18, (
+        f"hovered card overlaps bottom sprockets: innerBottom={state['innerBottom']}, trackBottom={state['trackBottom']}"
+    )
+    assert state["overflow"] <= 0, f"horizontal overflow on hover: {state['overflow']}"
+
+    # Move smoothly across the 16px gap to the adjacent card -> strip stays halted
+    page.mouse.move(state["x2"], state["y2"], steps=8)
+    page.wait_for_timeout(450)
+    assert abs(marquee_x(page) - held) < 1.0, "marquee drifted when moving across card gap"
+    adj = page.evaluate("""([idx1, idx2]) => {
+        const cards = document.querySelectorAll('#movies-favorites-container .filmstrip-card');
+        return {
+            prevOpacity: parseFloat(getComputedStyle(cards[idx1]).opacity),
+            nextTitleOpacity: parseFloat(getComputedStyle(cards[idx2].querySelector('.overlay-title')).opacity),
+        };
+    }""", [pair["idx1"], pair["idx2"]])
+    assert adj["nextTitleOpacity"] >= 0.99, f"adjacent title not revealed: {adj['nextTitleOpacity']}"
+    assert adj["prevOpacity"] < 0.7, f"previous sibling not dimmed: {adj['prevOpacity']}"
+
+    # Move pointer away -> marquee resumes smoothly
+    page.mouse.move(10, 10)
+    page.wait_for_timeout(700)
+    assert abs(marquee_x(page) - held) > 5, "marquee did not resume after pointer left"
+
+    # Keyboard Tab focus onto a .filmstrip-card centers & reveals it, and tabbing to next keeps strip halted
+    for _ in range(30):
+        page.keyboard.press("Tab")
+        is_card = page.evaluate("() => document.activeElement?.classList.contains('filmstrip-card') || false")
+        if is_card:
+            break
+    else:
+        pytest.fail("Tab never reached a .filmstrip-card")
+
+    page.wait_for_timeout(450)
+    focus_state = page.evaluate("""() => {
+        const cont = document.querySelector('.animated-filmstrip-container').getBoundingClientRect();
+        const el = document.activeElement;
+        const r = el.querySelector('.filmstrip-card-inner').getBoundingClientRect();
+        return {
+            inView: r.left >= cont.left - 1 && r.right <= cont.right + 1,
+            titleOpacity: parseFloat(getComputedStyle(el.querySelector('.overlay-title')).opacity),
+        };
+    }""")
+    assert focus_state["inView"], "focused filmstrip card was not centered inside the container"
+    assert focus_state["titleOpacity"] >= 0.99, "focused card title was not revealed"
+    held_focus = marquee_x(page)
+    page.wait_for_timeout(300)
+    assert abs(marquee_x(page) - held_focus) < 0.5, "marquee moved while filmstrip card had focus"
+
+    page.keyboard.press("Tab")
+    assert page.evaluate("() => document.activeElement?.classList.contains('filmstrip-card') || false")
+    page.wait_for_timeout(450)
+    held_next = marquee_x(page)
+    page.wait_for_timeout(300)
+    assert abs(marquee_x(page) - held_next) < 0.5, "marquee resumed when tabbing between filmstrip cards"
+    next_state = page.evaluate("""() => {
+        const cont = document.querySelector('.animated-filmstrip-container').getBoundingClientRect();
+        const el = document.activeElement;
+        const r = el.querySelector('.filmstrip-card-inner').getBoundingClientRect();
+        return {
+            inView: r.left >= cont.left - 1 && r.right <= cont.right + 1,
+            titleOpacity: parseFloat(getComputedStyle(el.querySelector('.overlay-title')).opacity),
+        };
+    }""")
+    assert next_state["inView"] and next_state["titleOpacity"] >= 0.99
+    assert_clean(page, errors)
+
+
+def test_filmstrip_mobile_touch_and_reduced_motion(new_page, base_url):
+    page, errors = new_page("390x844-touch")
+    open_page(page, base_url, "/library/cinema")
+    mobile = page.evaluate("""() => {
+        const titles = [...document.querySelectorAll('#movies-favorites-container .filmstrip-card .overlay-title')]
+            .map(el => parseFloat(getComputedStyle(el).opacity));
+        const filters = [...document.querySelectorAll('#movies-favorites-container .filmstrip-card img')]
+            .map(img => getComputedStyle(img).filter);
+        return {
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+            titles,
+            filters,
+        };
+    }""")
+    assert mobile["overflow"] <= 0, f"mobile horizontal overflow: {mobile['overflow']}"
+    assert mobile["titles"] and all(o >= 0.99 for o in mobile["titles"]), f"mobile titles hidden: {mobile['titles']}"
+    assert mobile["filters"] and all(f == "none" for f in mobile["filters"])
+    assert_clean(page, errors)
+
+    rm_page, rm_errors = new_page(reduced_motion=True)
+    open_page(rm_page, base_url, "/library/cinema", settle_ms=1000)
+    rm = rm_page.evaluate("""() => {
+        const track = document.getElementById('movies-favorites-container');
+        const ts = getComputedStyle(track);
+        const titles = [...track.querySelectorAll('.filmstrip-card:not([aria-hidden="true"]) .overlay-title')]
+            .map(el => parseFloat(getComputedStyle(el).opacity));
+        const filters = [...track.querySelectorAll('.filmstrip-card img')]
+            .map(img => getComputedStyle(img).filter);
+        const infinite = document.getAnimations().filter(a => a.playState === 'running' && (() => {
+            try { return a.effect.getComputedTiming().iterations === Infinity; } catch { return false; }
+        })()).map(a => a.animationName || 'web-animation');
+        return {
+            display: ts.display,
+            cols: ts.gridTemplateColumns.split(' ').filter(Boolean).length,
+            transform: ts.transform,
+            titles,
+            filters,
+            infinite,
+        };
+    }""")
+    assert rm["display"] == "grid"
+    assert rm["cols"] == 2
+    assert rm["transform"] == "none"
+    assert rm["infinite"] == []
+    assert rm["titles"] and all(o >= 0.99 for o in rm["titles"])
+    assert rm["filters"] and all(f == "none" for f in rm["filters"])
+    assert_clean(rm_page, rm_errors)
+
+
 def popover_geometry(page, idx):
     return page.evaluate("""i => {
         const card = document.querySelectorAll('#movies-recent-container .strip-card')[i].getBoundingClientRect();

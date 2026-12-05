@@ -65,10 +65,9 @@ function renderFavorites(favContainer, favList) {
                 <div class="filmstrip-card-inner">
                     ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" alt="" ${priorityAttr}>` : posterPlaceholder('fav', safeTitle)}
                     <span class="filmstrip-sheen" aria-hidden="true"></span>
-                    <span class="filmstrip-frame-code" aria-hidden="true">35MM · ${frameNum}</span>
+                    <span class="filmstrip-frame-code" aria-hidden="true">${frameNum}</span>
                     <div class="poster-overlay filmstrip-overlay">
                         <span class="overlay-title">${safeTitle}</span>
-                        <span class="filmstrip-cue" aria-hidden="true">Letterboxd ↗</span>
                     </div>
                 </div>
             </a>`;
@@ -120,13 +119,19 @@ function renderFavorites(favContainer, favList) {
         }
     }
 
-    const onPointerEnter = (e) => {
+    const cardFromNode = (node) => {
+        const el = node instanceof Element ? node : node?.parentElement;
+        return el?.closest?.('.filmstrip-card') || null;
+    };
+    const onPointerOver = (e) => {
         if (e.pointerType === 'touch') return;
+        if (!cardFromNode(e.target)) return;
         isPointerOver = true;
         startMarqueeLoop();
     };
-    const onPointerLeave = (e) => {
+    const onPointerOut = (e) => {
         if (e.pointerType === 'touch') return;
+        if (cardFromNode(e.relatedTarget)) return;
         isPointerOver = false;
         startMarqueeLoop();
     };
@@ -155,8 +160,8 @@ function renderFavorites(favContainer, favList) {
         startMarqueeLoop();
     };
 
-    favContainer.addEventListener('pointerenter', onPointerEnter);
-    favContainer.addEventListener('pointerleave', onPointerLeave);
+    favContainer.addEventListener('pointerover', onPointerOver);
+    favContainer.addEventListener('pointerout', onPointerOut);
     favContainer.addEventListener('focusin', onFocusIn);
     favContainer.addEventListener('focusout', onFocusOut);
 
@@ -267,8 +272,8 @@ function renderFavorites(favContainer, favList) {
         marqueeRafId = null;
         visibilityObserver?.disconnect();
         window.removeEventListener('resize', updateHalfWidth);
-        favContainer.removeEventListener('pointerenter', onPointerEnter);
-        favContainer.removeEventListener('pointerleave', onPointerLeave);
+        favContainer.removeEventListener('pointerover', onPointerOver);
+        favContainer.removeEventListener('pointerout', onPointerOut);
         favContainer.removeEventListener('focusin', onFocusIn);
         favContainer.removeEventListener('focusout', onFocusOut);
         document.removeEventListener('visibilitychange', onVisibilityOrFocus);

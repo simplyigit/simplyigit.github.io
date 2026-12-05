@@ -48,8 +48,6 @@
   .filmstrip-card:hover .filmstrip-overlay, .filmstrip-card:focus-visible .filmstrip-overlay { opacity: 1; }
   .filmstrip-card .overlay-title { text-align: left; margin-bottom: 0; font-size: 1rem; color: #ffffff; opacity: 0; font-weight: 700; letter-spacing: 0.01em; line-height: 1.22; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85); transform: translate3d(0, 10px, 0); transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), transform 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
   .filmstrip-card:hover .overlay-title, .filmstrip-card:focus-visible .overlay-title { opacity: 1; transform: translate3d(0, 0, 0); transition-delay: 40ms; }
-  .filmstrip-cue { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.62rem; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(245, 200, 138, 0.88); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9); opacity: 0; transform: translate3d(0, 8px, 0); transition: opacity 0.30s cubic-bezier(0.22, 1, 0.36, 1), transform 0.34s cubic-bezier(0.22, 1, 0.36, 1); }
-  .filmstrip-card:hover .filmstrip-cue, .filmstrip-card:focus-visible .filmstrip-cue { opacity: 1; transform: translate3d(0, 0, 0); transition-delay: 75ms; }
   .overlay-rating { display: flex; gap: 2px; align-items: center; }
   /* Liked / rewatch marks after the stars */
   .overlay-mark { font-size: 0.6rem; line-height: 1; }
@@ -272,7 +270,6 @@
     }
 
     .filmstrip-sheen,
-    .filmstrip-cue,
     .filmstrip-frame-code {
         display: none;
     }
@@ -392,7 +389,6 @@ h2.section-title {
     }
 
     .filmstrip-sheen,
-    .filmstrip-cue,
     .filmstrip-frame-code {
         display: none;
     }

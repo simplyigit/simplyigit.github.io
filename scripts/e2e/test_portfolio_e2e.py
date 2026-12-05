@@ -456,6 +456,17 @@ def test_filmstrip_projector_gate_hover_and_keyboard_focus(new_page, base_url):
     page.wait_for_timeout(350)
     assert marquee_x(page) != a, "the favourites marquee isn't moving"
 
+    # Hovering the top sprocket rail of the strip (outside any film card) must NOT stop the marquee
+    rail = page.evaluate("""() => {
+        const cont = document.querySelector('.animated-filmstrip-container').getBoundingClientRect();
+        return { x: cont.left + cont.width / 2, y: cont.top + 10 };
+    }""")
+    page.mouse.move(rail["x"], rail["y"])
+    page.wait_for_timeout(350)
+    rail_a = marquee_x(page)
+    page.wait_for_timeout(350)
+    assert abs(marquee_x(page) - rail_a) > 5, "marquee stopped when hovering the sprocket strip instead of a film"
+
     filters = page.evaluate(
         "() => [...document.querySelectorAll('#movies-favorites-container .filmstrip-card img')].map(i => getComputedStyle(i).filter)"
     )
@@ -498,7 +509,8 @@ def test_filmstrip_projector_gate_hover_and_keyboard_focus(new_page, base_url):
         const r2 = c2.getBoundingClientRect();
         return {
             titleOpacity: parseFloat(getComputedStyle(c1.querySelector('.overlay-title')).opacity),
-            cueOpacity: parseFloat(getComputedStyle(c1.querySelector('.filmstrip-cue')).opacity),
+            hasCue: Boolean(c1.querySelector('.filmstrip-cue')),
+            codeText: (c1.querySelector('.filmstrip-frame-code')?.textContent || '').trim(),
             codeOpacity: parseFloat(getComputedStyle(c1.querySelector('.filmstrip-frame-code')).opacity),
             siblingOpacity: parseFloat(getComputedStyle(c2).opacity),
             innerTop: inner1.top,
@@ -512,7 +524,8 @@ def test_filmstrip_projector_gate_hover_and_keyboard_focus(new_page, base_url):
     }""", [pair["idx1"], pair["idx2"]])
 
     assert state["titleOpacity"] >= 0.99, f"title not revealed: {state['titleOpacity']}"
-    assert state["cueOpacity"] >= 0.99, f"cue not revealed: {state['cueOpacity']}"
+    assert not state["hasCue"], "Letterboxd cue should be removed"
+    assert state["codeText"].isdigit() and len(state["codeText"]) == 2, f"expected 2-digit frame number, got {state['codeText']!r}"
     assert state["codeOpacity"] >= 0.99, f"frame code not revealed: {state['codeOpacity']}"
     assert state["siblingOpacity"] < 0.7, f"sibling not dimmed: {state['siblingOpacity']}"
     assert state["innerTop"] >= state["trackTop"] + 18, (

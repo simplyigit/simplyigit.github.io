@@ -1,31 +1,55 @@
   /* Animated Film Strip for Favorites */
   .animated-filmstrip-container { position: relative; width: 100%; background: #050505; overflow: hidden; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05); margin-bottom: 72px; -webkit-mask-image: linear-gradient(to right, transparent 0%, black 30px, black calc(100% - 30px), transparent 100%); mask-image: linear-gradient(to right, transparent 0%, black 30px, black calc(100% - 30px), transparent 100%); }
-  
-  .animated-filmstrip-track { display: flex; width: max-content; padding: 24px 0; position: relative; will-change: transform; }
-  .animated-filmstrip-track::before, .animated-filmstrip-track::after { content: ''; position: absolute; left: 0; right: 0; height: 12px; background: repeating-linear-gradient(90deg, rgba(255,255,255,0.15) 0px, rgba(255,255,255,0.15) 8px, transparent 8px, transparent 16px); z-index: 2; pointer-events: none; }
-  .animated-filmstrip-track::before { top: 6px; }
-  .animated-filmstrip-track::after { bottom: 6px; }
 
-  .filmstrip-card { position: relative; height: 220px; padding: 0 8px; flex-shrink: 0; cursor: pointer; transition: transform 0.4s ease; display: block; text-decoration: none; color: inherit; }
-  .filmstrip-card-inner { width: 100%; height: 100%; position: relative; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,0.05); transition: border-color 0.4s ease; background: #111; }
-  .filmstrip-card:hover, .filmstrip-card:focus-visible { transform: scale(1.05); z-index: 10; }
-  .filmstrip-card:hover .filmstrip-card-inner, .filmstrip-card:focus-visible .filmstrip-card-inner { border-color: rgba(230, 140, 50, 0.8); }
-  
+  .animated-filmstrip-track { display: flex; width: max-content; padding: 28px 0; position: relative; will-change: transform; }
+  .animated-filmstrip-track::before, .animated-filmstrip-track::after { content: ''; position: absolute; left: 0; right: 0; height: 11px; background: repeating-linear-gradient(90deg, rgba(255,255,255,0.15) 0px, rgba(255,255,255,0.15) 8px, transparent 8px, transparent 16px); z-index: 2; pointer-events: none; }
+  .animated-filmstrip-track::before { top: 7px; }
+  .animated-filmstrip-track::after { bottom: 7px; }
+
+  .filmstrip-card { --fx: 0; --fy: 0; --sx: 50%; --sy: 50%; position: relative; height: 220px; padding: 0 8px; flex-shrink: 0; cursor: pointer; display: block; text-decoration: none; color: inherit; transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.38s cubic-bezier(0.22, 1, 0.36, 1); }
+  .filmstrip-card-inner { width: 100%; height: 100%; position: relative; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 6px 18px -8px rgba(0, 0, 0, 0.65); transition: border-color 0.36s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.38s cubic-bezier(0.22, 1, 0.36, 1); background: #111; }
+  .filmstrip-card:hover, .filmstrip-card:focus-visible { transform: scale(1.028); z-index: 10; }
+  .filmstrip-card:focus-visible { outline: none; }
+  .filmstrip-card:hover .filmstrip-card-inner, .filmstrip-card:focus-visible .filmstrip-card-inner { border-color: rgba(245, 179, 92, 0.58); box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.85), 0 0 28px rgba(245, 179, 92, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.22); }
+  .filmstrip-card:focus-visible .filmstrip-card-inner { outline: 2px solid rgba(245, 179, 92, 0.92); outline-offset: 2px; }
+
+  @media (hover: hover) {
+      .animated-filmstrip-track:has(.filmstrip-card:hover, .filmstrip-card:focus-visible)
+          .filmstrip-card:not(:hover):not(:focus-visible) {
+          opacity: 0.44;
+          transform: scale(0.985);
+      }
+  }
+
   /* Each card (padding included) is a multiple of the 16px sprocket pattern (400 = 25 x 16), so the loop is seamless for any number of films */
   .filmstrip-card.landscape { width: 400px; box-sizing: border-box; }
-  
-  .filmstrip-card img, .filmstrip-card .poster-bg { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 8px; filter: sepia(0.3) saturate(1.2) contrast(1.1) brightness(0.9); transition: all 0.4s ease; }
-  .filmstrip-card:hover img, .filmstrip-card:hover .poster-bg, .filmstrip-card:focus-visible img, .filmstrip-card:focus-visible .poster-bg { filter: sepia(0) saturate(1) contrast(1) brightness(1); }
+
+  .filmstrip-card img, .filmstrip-card .poster-bg { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 8px; transform: scale(1.01) translate3d(0, 0, 0); transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
+  .filmstrip-card:hover img, .filmstrip-card:hover .poster-bg, .filmstrip-card:focus-visible img, .filmstrip-card:focus-visible .poster-bg { transform: scale(1.075) translate3d(calc(var(--fx, 0) * -6px), calc(var(--fy, 0) * -4px), 0); }
+  .filmstrip-card.is-tracking:hover img, .filmstrip-card.is-tracking:hover .poster-bg { transition-duration: 0.12s; }
   .filmstrip-card .poster-bg { display: flex; align-items: flex-end; padding: 12px; }
-  .filmstrip-card-inner::after { content: ''; position: absolute; inset: 0; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E"); pointer-events: none; mix-blend-mode: overlay; opacity: 0.6; border-radius: inherit; }
+
+  /* Composited celluloid warmth tint (fades out on projector-gate focus, zero CSS filter repainting) */
+  .filmstrip-card-inner::before { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit; background: linear-gradient(180deg, rgba(36, 22, 8, 0.24) 0%, rgba(16, 10, 4, 0.36) 100%), radial-gradient(ellipse at center, rgba(212, 148, 72, 0.10) 0%, rgba(12, 8, 4, 0.28) 100%); opacity: 1; transition: opacity 0.38s cubic-bezier(0.22, 1, 0.36, 1); }
+  .filmstrip-card:hover .filmstrip-card-inner::before, .filmstrip-card:focus-visible .filmstrip-card-inner::before { opacity: 0; }
+  .filmstrip-card-inner::after { content: ''; position: absolute; inset: 0; z-index: 2; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E"); pointer-events: none; mix-blend-mode: overlay; opacity: 0.6; border-radius: inherit; }
+
+  .filmstrip-sheen { position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; background: radial-gradient(260px circle at var(--sx, 50%) var(--sy, 50%), rgba(255, 214, 153, 0.16) 0%, rgba(255, 196, 118, 0.06) 42%, transparent 72%); opacity: 0; transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1); }
+  .filmstrip-card:hover .filmstrip-sheen, .filmstrip-card:focus-visible .filmstrip-sheen { opacity: 1; }
+
+  .filmstrip-frame-code { position: absolute; top: 10px; left: 10px; z-index: 5; pointer-events: none; padding: 3px 7px; border-radius: 5px; background: rgba(6, 8, 14, 0.66); border: 1px solid rgba(245, 179, 92, 0.26); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.58rem; font-weight: 500; letter-spacing: 0.08em; color: rgba(255, 232, 198, 0.84); opacity: 0; transform: translate3d(0, -4px, 0); transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+  .filmstrip-card:hover .filmstrip-frame-code, .filmstrip-card:focus-visible .filmstrip-frame-code { opacity: 1; transform: translate3d(0, 0, 0); transition-delay: 25ms; }
 
   /* Poster overlay */
   .poster-overlay { position: absolute; inset: 0; background: linear-gradient(to top, rgba(2,8,19,0.95) 0%, rgba(2,8,19,0.3) 50%, transparent 100%); opacity: 0; transition: opacity 0.4s ease; display: flex; flex-direction: column; justify-content: flex-end; padding: 16px; }
   .strip-card:hover .poster-overlay, .watchlist-card:hover .poster-overlay, .filmstrip-card:hover .poster-overlay, .strip-card:focus-visible .poster-overlay, .watchlist-card:focus-visible .poster-overlay, .filmstrip-card:focus-visible .poster-overlay { opacity: 1; }
   .overlay-title { font-family: 'Inter', 'Inter Fallback', -apple-system, sans-serif; font-size: 0.9rem; font-weight: 600; color: #e6ebf1; line-height: 1.2; margin-bottom: 3px; }
-  .filmstrip-card .poster-overlay { padding-bottom: 15px; align-items: center; background: none; opacity: 1; transition: none; pointer-events: none; }
-  .filmstrip-card .overlay-title { text-align: center; margin-bottom: 0; color: #ffffff; opacity: 0; font-weight: 700; letter-spacing: 0.5px; text-shadow: 0 2px 10px rgba(0,0,0,0.9), 0 0 5px rgba(0,0,0,1); transition: opacity 0.4s ease; }
-  .filmstrip-card:hover .overlay-title, .filmstrip-card:focus-visible .overlay-title { opacity: 1; }
+  .filmstrip-card .filmstrip-overlay { z-index: 4; padding: 18px 18px 14px; align-items: flex-start; justify-content: flex-end; gap: 3px; background: linear-gradient(to top, rgba(2, 6, 14, 0.92) 0%, rgba(2, 6, 14, 0.46) 48%, transparent 100%); opacity: 0; transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none; }
+  .filmstrip-card:hover .filmstrip-overlay, .filmstrip-card:focus-visible .filmstrip-overlay { opacity: 1; }
+  .filmstrip-card .overlay-title { text-align: left; margin-bottom: 0; font-size: 1rem; color: #ffffff; opacity: 0; font-weight: 700; letter-spacing: 0.01em; line-height: 1.22; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85); transform: translate3d(0, 10px, 0); transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), transform 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
+  .filmstrip-card:hover .overlay-title, .filmstrip-card:focus-visible .overlay-title { opacity: 1; transform: translate3d(0, 0, 0); transition-delay: 40ms; }
+  .filmstrip-cue { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.62rem; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(245, 200, 138, 0.88); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9); opacity: 0; transform: translate3d(0, 8px, 0); transition: opacity 0.30s cubic-bezier(0.22, 1, 0.36, 1), transform 0.34s cubic-bezier(0.22, 1, 0.36, 1); }
+  .filmstrip-card:hover .filmstrip-cue, .filmstrip-card:focus-visible .filmstrip-cue { opacity: 1; transform: translate3d(0, 0, 0); transition-delay: 75ms; }
   .overlay-rating { display: flex; gap: 2px; align-items: center; }
   /* Liked / rewatch marks after the stars */
   .overlay-mark { font-size: 0.6rem; line-height: 1; }
@@ -222,8 +246,35 @@
         align-self: flex-start;
     }
 
+    .filmstrip-card,
+    .filmstrip-card:hover,
+    .filmstrip-card:focus-visible {
+        transform: none;
+    }
+
+    .filmstrip-card:hover img,
+    .filmstrip-card:hover .poster-bg,
+    .filmstrip-card:focus-visible img,
+    .filmstrip-card:focus-visible .poster-bg {
+        transform: scale(1.01) translate3d(0, 0, 0);
+    }
+
+    .filmstrip-card .filmstrip-overlay {
+        opacity: 1;
+        padding: 16px 14px 12px;
+        background: linear-gradient(to top, rgba(2, 6, 14, 0.88) 0%, rgba(2, 6, 14, 0.38) 46%, transparent 100%);
+    }
+
     .filmstrip-card .overlay-title {
         opacity: 1;
+        transform: none;
+        font-size: 0.9rem;
+    }
+
+    .filmstrip-sheen,
+    .filmstrip-cue,
+    .filmstrip-frame-code {
+        display: none;
     }
 
     .watchlist-badge {
@@ -312,7 +363,7 @@ h2.section-title {
         grid-template-columns: repeat(2, 1fr);
         gap: 14px;
         width: 100%;
-        padding: 24px 14px;
+        padding: 28px 14px;
         box-sizing: border-box;
         transform: none !important;
     }
@@ -327,10 +378,34 @@ h2.section-title {
         height: auto;
         aspect-ratio: 16 / 9;
         padding: 0;
+        opacity: 1 !important;
+        transform: none !important;
+    }
+
+    .filmstrip-card img,
+    .filmstrip-card .poster-bg,
+    .filmstrip-card:hover img,
+    .filmstrip-card:hover .poster-bg,
+    .filmstrip-card:focus-visible img,
+    .filmstrip-card:focus-visible .poster-bg {
+        transform: none !important;
+    }
+
+    .filmstrip-sheen,
+    .filmstrip-cue,
+    .filmstrip-frame-code {
+        display: none;
+    }
+
+    .filmstrip-card .filmstrip-overlay {
+        opacity: 1;
+        padding: 14px;
     }
 
     .filmstrip-card .overlay-title {
         opacity: 1;
+        transform: none !important;
+        transition-delay: 0ms !important;
     }
 
     .recent-popover,

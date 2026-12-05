@@ -56,15 +56,19 @@ function renderFavorites(favContainer, favList) {
         const className = 'landscape';
         const imgUrl = safeImg(film.backdrop_url || film.cover_url, 800);
         const safeTitle = escapeHtml(cleanFilmTitle(film.title));
+        const frameNum = String((idx % favList.length) + 1).padStart(2, '0');
         const priorityAttr = idx < 2 ? 'fetchpriority="high"' : 'loading="lazy" decoding="async"';
         const ariaHiddenAttr = idx >= favList.length ? 'aria-hidden="true" tabindex="-1"' : '';
-        
+
         html += `
-            <a href="${escapeHtml(safeUrl(film.link) || "#")}" target="_blank" rel="noopener noreferrer" class="filmstrip-card fade-in ${className}" ${ariaHiddenAttr} aria-label="${safeTitle}">
+            <a href="${escapeHtml(safeUrl(film.link) || "#")}" target="_blank" rel="noopener noreferrer" class="filmstrip-card ${className}" ${ariaHiddenAttr} aria-label="${safeTitle}">
                 <div class="filmstrip-card-inner">
                     ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" alt="" ${priorityAttr}>` : posterPlaceholder('fav', safeTitle)}
+                    <span class="filmstrip-sheen" aria-hidden="true"></span>
+                    <span class="filmstrip-frame-code" aria-hidden="true">35MM · ${frameNum}</span>
                     <div class="poster-overlay filmstrip-overlay">
-                        <div class="overlay-title">${safeTitle}</div>
+                        <span class="overlay-title">${safeTitle}</span>
+                        <span class="filmstrip-cue" aria-hidden="true">Letterboxd ↗</span>
                     </div>
                 </div>
             </a>`;
@@ -75,11 +79,13 @@ function renderFavorites(favContainer, favList) {
     const normalSpeed = 60;
     let currentSpeed = normalSpeed;
     let position = 0;
-    let isHovered = false;
+    let isPointerOver = false;
+    let isFocusWithin = false;
     let isRunning = false;
     let lastTime = 0;
     let halfWidth = favContainer.scrollWidth / 2;
     const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const canTrackPointer = window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)').matches;
 
     const updateHalfWidth = () => {
         if (favContainer.scrollWidth > 0) {
@@ -114,14 +120,22 @@ function renderFavorites(favContainer, favList) {
         }
     }
 
-    const cards = favContainer.querySelectorAll('.filmstrip-card');
-    const onEnter = () => { isHovered = true; startMarqueeLoop(); };
-    const onLeave = () => { isHovered = false; startMarqueeLoop(); };
+    const onPointerEnter = (e) => {
+        if (e.pointerType === 'touch') return;
+        isPointerOver = true;
+        startMarqueeLoop();
+    };
+    const onPointerLeave = (e) => {
+        if (e.pointerType === 'touch') return;
+        isPointerOver = false;
+        startMarqueeLoop();
+    };
     const onFocusIn = (e) => {
-        isHovered = true;
+        const card = e.target.closest('.filmstrip-card');
+        if (!card) return;
+        isFocusWithin = true;
         currentSpeed = 0;
         if (!reducedMotionQuery.matches) {
-            const card = e.currentTarget;
             const container = favContainer.parentElement;
             if (container) {
                 container.scrollLeft = 0;
@@ -135,19 +149,77 @@ function renderFavorites(favContainer, favList) {
         }
         startMarqueeLoop();
     };
-    cards.forEach(card => {
-        card.addEventListener('mouseenter', onEnter);
-        card.addEventListener('mouseleave', onLeave);
-        card.addEventListener('focusin', onFocusIn);
-        card.addEventListener('focusout', onLeave);
-    });
+    const onFocusOut = (e) => {
+        if (favContainer.contains(e.relatedTarget)) return;
+        isFocusWithin = false;
+        startMarqueeLoop();
+    };
+
+    favContainer.addEventListener('pointerenter', onPointerEnter);
+    favContainer.addEventListener('pointerleave', onPointerLeave);
+    favContainer.addEventListener('focusin', onFocusIn);
+    favContainer.addEventListener('focusout', onFocusOut);
+
+    // Subtle desktop projector parallax & tungsten sheen, throttled to 1 rAF per frame
+    const pointerCleanups = [];
+    if (canTrackPointer) {
+        favContainer.querySelectorAll('.filmstrip-card').forEach(card => {
+            let frame = 0;
+            let lastX = 0;
+            let lastY = 0;
+            const onCardPointerMove = (e) => {
+                if (e.pointerType === 'touch' || reducedMotionQuery.matches) return;
+                lastX = e.clientX;
+                lastY = e.clientY;
+                if (frame) return;
+                frame = requestAnimationFrame(() => {
+                    frame = 0;
+                    const rect = card.getBoundingClientRect();
+                    if (!rect.width || !rect.height) return;
+                    const nx = Math.max(-1, Math.min(1, ((lastX - rect.left) / rect.width) * 2 - 1));
+                    const ny = Math.max(-1, Math.min(1, ((lastY - rect.top) / rect.height) * 2 - 1));
+                    const sx = Math.max(0, Math.min(100, ((lastX - rect.left) / rect.width) * 100));
+                    const sy = Math.max(0, Math.min(100, ((lastY - rect.top) / rect.height) * 100));
+                    card.style.setProperty('--fx', nx.toFixed(3));
+                    card.style.setProperty('--fy', ny.toFixed(3));
+                    card.style.setProperty('--sx', `${sx.toFixed(1)}%`);
+                    card.style.setProperty('--sy', `${sy.toFixed(1)}%`);
+                    card.classList.add('is-tracking');
+                });
+            };
+            const onCardPointerLeave = () => {
+                if (frame) {
+                    cancelAnimationFrame(frame);
+                    frame = 0;
+                }
+                card.classList.remove('is-tracking');
+                card.style.setProperty('--fx', '0');
+                card.style.setProperty('--fy', '0');
+            };
+            card.addEventListener('pointermove', onCardPointerMove, { passive: true });
+            card.addEventListener('pointerleave', onCardPointerLeave);
+            pointerCleanups.push(() => {
+                if (frame) cancelAnimationFrame(frame);
+                card.removeEventListener('pointermove', onCardPointerMove);
+                card.removeEventListener('pointerleave', onCardPointerLeave);
+            });
+        });
+    }
 
     const onVisibilityOrFocus = () => {
         if (!document.hidden) startMarqueeLoop();
     };
+    const onPageHide = () => {
+        if (marqueeRafId) cancelAnimationFrame(marqueeRafId);
+        isRunning = false;
+        lastTime = 0;
+        marqueeRafId = null;
+    };
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
     window.addEventListener('focus', onVisibilityOrFocus);
     window.addEventListener('blur', onVisibilityOrFocus);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onVisibilityOrFocus);
 
     function animateMarquee(now) {
         if (!onScreen || document.hidden || reducedMotionQuery.matches) {
@@ -159,9 +231,11 @@ function renderFavorites(favContainer, favList) {
         const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.1) : 0;
         lastTime = now;
 
-        const targetSpeed = (isHovered || !document.hasFocus()) ? 0 : normalSpeed;
+        const isInactive = document.hidden || !document.hasFocus() || document.documentElement.classList.contains('page-inactive');
+        const targetSpeed = (isPointerOver || isFocusWithin || isInactive) ? 0 : normalSpeed;
         if (dt > 0) {
-            const alpha = 1 - Math.pow(0.95, dt * 60);
+            const decay = targetSpeed === 0 ? 0.80 : 0.94;
+            const alpha = 1 - Math.pow(decay, dt * 60);
             currentSpeed += (targetSpeed - currentSpeed) * alpha;
         }
 
@@ -193,9 +267,16 @@ function renderFavorites(favContainer, favList) {
         marqueeRafId = null;
         visibilityObserver?.disconnect();
         window.removeEventListener('resize', updateHalfWidth);
+        favContainer.removeEventListener('pointerenter', onPointerEnter);
+        favContainer.removeEventListener('pointerleave', onPointerLeave);
+        favContainer.removeEventListener('focusin', onFocusIn);
+        favContainer.removeEventListener('focusout', onFocusOut);
         document.removeEventListener('visibilitychange', onVisibilityOrFocus);
         window.removeEventListener('focus', onVisibilityOrFocus);
         window.removeEventListener('blur', onVisibilityOrFocus);
+        window.removeEventListener('pagehide', onPageHide);
+        window.removeEventListener('pageshow', onVisibilityOrFocus);
+        pointerCleanups.forEach(fn => fn());
     };
 }
 
